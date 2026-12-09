@@ -410,6 +410,35 @@ test('a zero allowance clears a saved false 100% reading and keeps usage and ear
   assert.equal(run(home, ['--state', state, '--no-devcontainers']).limits.copilot.month.pct, 100);
 });
 
+test('a zero allowance in a session file clears the saved 100% even when the cache has a reading of that moment', () => {
+  // The Free cache without a premium entry gives a reading with the session reading's time,
+  // percentage (none) and reset: the second is still evidence of a zero allowance.
+  const stamp = NOW - MIN;
+  const cached = entry(iso(stamp), 0, RESETS);
+  cached.response.access_type_sku = 'free_limited_copilot';
+  delete cached.response.quota_snapshots.premium_interactions;
+  cached.response.quota_snapshots.chat = { entitlement: 200, remaining: 150, timestamp_utc: iso(stamp) };
+  const home = cacheHome([cached]);
+  put(path.join(home, '.copilot', 'session-state', 'z', 'events.jsonl'), jl(start(stamp - H, '/work/code/x'), snapshot(stamp, quota(0, { entitlementRequests: 0 }), false)));
+  const state = path.join(home, 'state'), file = path.join(state, 'copilot.json');
+  put(file, JSON.stringify({ v: 1, months: { [RESETS]: [[stamp - DAY, 12], [stamp, 100]] } }));
+  run(home, ['--state', state, '--no-devcontainers']);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file)).months[RESETS], [[stamp - DAY, 12]]);
+});
+
+test('the cache\'s Free balances and its word on billing hold when a session file\'s reading is newer', () => {
+  const stamp = iso(NOW - H); // before the newest session snapshot, of 19 minutes ago
+  const cached = entry(stamp, 0, RESETS, { has_quota: false, entitlement: 0 });
+  cached.response.access_type_sku = 'free_limited_copilot';
+  cached.response.quota_snapshots.chat = { entitlement: 200, remaining: 150, timestamp_utc: stamp };
+  const d = run(cacheHome([cached], true), ['--no-state', '--no-devcontainers']);
+  const l = d.limits.copilot;
+  assert.deepEqual([l.at, l.month.pct], [NOW - 19 * MIN, 45.2]); // the month's reading is the session file's
+  assert.equal(l.free.chat.remaining, 150);
+  assert.equal(l.tb, true);
+  assert.equal(prepare([{ machine: null, doc: d }], NOW).credits, true);
+});
+
 test('Copilot Free publishes Chat and Completions independently of the premium request trail', () => {
   const stamp = iso(NOW - MIN);
   const cached = entry(stamp, 0, RESETS, { has_quota: false, entitlement: 0 });
@@ -640,9 +669,16 @@ test('Copilot in AI Credits on two machines: the newest reading says the unit, r
   // A model whose records carry no credits at all says nothing, not 0.
   const some = structuredClone(billed(doc, true));
   for (const r of some.rows) if (r.model === 'gpt-6-luna') delete r.aiu;
-  const models = rangeView(prepare(docs(some), NOW), 'month', null, NOW, []).copilot;
+  for (const x of some.recent) if (x.model === 'gpt-6-luna') delete x.aiu60;
+  const part = prepare(docs(some), NOW);
+  const models = rangeView(part, 'month', null, NOW, []).copilot;
   assert.equal(models.find((m) => m.id === 'gpt-6-luna').pr, undefined);
   assert.equal(models.find((m) => m.id === 'claude-opus-5.5').pr, 5.85);
+  // Nor does a project's group when none of its models has any, or its hour in Burning now.
+  const gamma = Object.keys(part.projects).find((k) => part.projects[k].path === '/work/code/gamma');
+  assert.equal('pr' in rangeView(part, 'month', gamma, NOW, []).pgroup, false);
+  const hour = burning(part.recent, 3, ['copilot']).copilot.rows;
+  assert.deepEqual(hour.map((x) => [x.p === gamma, x.pr60]).sort((a, b) => a[0] - b[0]), [[false, 2.6], [true, undefined]]);
 });
 
 test('Copilot in reduce.js: its own agent and group, its requests; BYOK an other model of Copilot\'s', () => {

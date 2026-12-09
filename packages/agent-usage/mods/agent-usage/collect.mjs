@@ -61,7 +61,7 @@
 //   off       the agents left out by a --no-<agent> flag
 //
 // Copilot (copilotLine): its rows carry `pr`, its calls' multipliers (the record's `cost`, not
-// dollars), `aiu`, their AI Credits when the record has them (issue #53), and `byok: true` for a
+// dollars), `aiu`, their AI Credits when the record has them, and `byok: true` for a
 // call on the person's own key (neither, out of the quota). Its cost is null. limits.copilot is
 // the newest premium_interactions snapshot: { at, entitlement, unlimited, tb (billed by tokens,
 // if the cache says), month: { pct, resets, trail, samples, restarts } } and the earlier months'
@@ -1193,7 +1193,7 @@ const rowKey = (r, withHour) => [r.d, withHour ? r.h : null, r.agent, r.where, r
 const sessKey = (r) => [r.d, r.agent, r.where, r.box, r.project].join(SEP);
 const weight = (m) => m.in + 5 * m.out + 0.1 * m.cr + 1.25 * m.cw5 + 2 * m.cw1h;
 const round6 = (x) => Math.round(x * 1e6) / 1e6;
-// Adds a Copilot row's multipliers (pr) and AI Credits (aiu) to another's.
+// Adds a Copilot row's pr and aiu (AI Credits) to another's.
 const charge = (o, r) => { for (const f of ['pr', 'aiu']) if (r[f] != null) o[f] = round6((o[f] ?? 0) + r[f]); };
 
 // A Codex window's readings [ms, pct] (copies and other limits already left out) as its trail.
@@ -1336,8 +1336,7 @@ function readCopilotCache(file) {
       }
     }
     const tb = r.token_based_billing ?? q?.token_based_billing;
-    if (point && tb != null) point.tb = tb === true;
-    if (point) out.push(point);
+    if (point) { if (tb != null) point.tb = tb === true; out.push(point); }
   }
   return out;
 }
@@ -1345,8 +1344,9 @@ function readCopilotCache(file) {
 // The widget's reading: the newest of the cache, if its month has not ended, its percentage as a
 // collection believes it (codexTrail over the month's trail kept in copilot.json and the cache's
 // readings), so the widget says what the dialog says. Reads copilot.json, never writes it.
+const latest = (l) => l.reduce((a, b) => (!a || b.ts > a.ts ? b : a), null);
 function copilotReading(points, now, stateDir = null) {
-  const q = points.reduce((a, b) => (!a || b.ts > a.ts ? b : a), null);
+  const q = latest(points);
   if (!q || (q.resets !== null && q.resets <= now)) return null;
   let pct = q.pct;
   if (pct !== null && q.resets !== null) {
@@ -1763,11 +1763,11 @@ function finish(col, sources, home, now, evals = null, cpCache = []) {
     const once = new Set();
     let newest = null;
     for (const q of [...cpCache, ...pfiles.flatMap((st) => st.quota)]) {
+      if (q.entitlement === 0) noQuotaPoints.push(q);
       const k = q.ts + SEP + q.pct + SEP + q.resets;
       if (once.has(k)) continue;
       once.add(k);
       if (!newest || q.ts > newest.ts) newest = q;
-      if (q.entitlement === 0) noQuotaPoints.push(q);
       if (q.pct === null) continue;
       let win = copilotWindows.find((w) => w.resets === q.resets);
       if (!win) { win = { resets: q.resets, points: [] }; copilotWindows.push(win); }
@@ -1776,7 +1776,8 @@ function finish(col, sources, home, now, evals = null, cpCache = []) {
     copilotWindows.sort((a, b) => a.resets - b.resets);
     for (const win of copilotWindows) Object.assign(win, codexTrail(win.points, now));
     if (newest) {
-      copilotLimits = { at: newest.ts, entitlement: newest.entitlement, unlimited: newest.unlimited, ...(newest.tb != null && { tb: newest.tb }), ...(newest.free && { free: newest.free }), month: null, months: [] };
+      const c = latest(cpCache);
+      copilotLimits = { at: newest.ts, entitlement: newest.entitlement, unlimited: newest.unlimited, ...(c?.tb != null && { tb: c.tb }), ...(c?.free && { free: c.free }), month: null, months: [] };
       const win = newest.pct === null ? null : copilotWindows.find((w) => w.resets === newest.resets);
       if (win) {
         copilotLimits.month = { pct: win.pct, resets: win.resets, start: monthBefore(win.resets), trail: win.trail, restarts: win.restarts, samples: win.samples };

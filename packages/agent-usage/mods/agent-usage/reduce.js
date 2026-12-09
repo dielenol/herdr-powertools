@@ -343,7 +343,8 @@ export function prepare(docs, now, rules = {}, prices = {}) {
 }
 
 // One entry a project and agent ("other" for other models): { p, agent, tok60, cost60, est, n15,
-// n60, last }, and what Copilot was charged in the last hour, in its unit (pr60).
+// n60, last }, and what Copilot was charged in the last hour, in its unit (pr60: left out when
+// none of its calls say, as records without credits in a collection counted in credits).
 function addRecent(map, p, x) {
   const agent = x.agent === "codex" || x.agent === "other" || x.agent === "copilot" ? x.agent : "claude";
   const k = `${agent}\n${p}`;
@@ -352,7 +353,7 @@ function addRecent(map, p, x) {
   o.tok60 += x.tok60 ?? 0; o.cost60 += cost; o.n15 += x.n15 ?? 0; o.n60 += x.n60 ?? 0;
   if (cost > 0 && (x.est || agent === "codex")) o.est = true;
   o.last = Math.max(o.last, x.last ?? 0);
-  if (agent === "copilot") o.pr60 = (o.pr60 ?? 0) + (x.pr60 ?? 0);
+  if (agent === "copilot" && x.pr60 != null) o.pr60 = (o.pr60 ?? 0) + x.pr60;
   map.set(k, o);
 }
 

@@ -715,7 +715,7 @@ export default class Usage extends View {
       if (!b) continue;
       const plan = `${amount(balance.remaining)} of ${commas(balance.entitlement)} remaining`;
       rulers.push({ id: `copilot-${kind}`, agent: "copilot", name: label, plan, block: b, balance });
-      if (kind === "chat" && weeks.copilot.none) verdicts.push({ agent: "copilot", level: b.level, ...verdict(label, b, null, now) });
+      if (kind === "chat" && weeks.copilot.none) verdicts.push({ agent: "copilot", level: b.level, at: balance.at, ...verdict(label, b, null, now) });
     }
     // The shorter windows, when there is a reading of one.
     const fh = weeks.claude?.fiveHour;
@@ -788,7 +788,8 @@ export default class Usage extends View {
       .px(PAD).pt(6).pb(10).gap(lay.stackNotes ? 8 : CHART_GAP);
     const size = lay.stackNotes ? 19 : lay.W >= 1100 ? HEADLINE : 22;
     const draw = (v) => {
-      const stale = v.agent !== "codex" && (this.age(v.agent) ?? 0) > STALE_DIM;
+      // A verdict from a reading of its own (Copilot Free's Chat balance) is as old as that reading.
+      const stale = v.agent !== "codex" && ((v.at ? Date.now() - v.at : this.age(v.agent)) ?? 0) > STALE_DIM;
       const note = h_flex().min_w(0).gap(10)
         .child(div().w(3).flex_none().self_stretch().rounded(1.5).bg(stale ? t.dim : levelColor(v.level, t)))
         .child(v_flex().flex_1().min_w(0).gap(3)
@@ -1290,8 +1291,9 @@ export default class Usage extends View {
     if (!w || w.none || !(w.pct > 0) || !x) return null;
     // Copilot's: what its calls were charged, against its plan's; never its tokens (a call on
     // the person's own key uses none of the quota). None while the two are in different units
-    // (records without credits on a plan billed by tokens).
-    if (w.month) return w.entitlement && !w.tb === !w.credits ? (x.pr60 ?? 0) * 100 / w.entitlement : null;
+    // (records without credits on a plan billed by tokens), nor when the hour's charge is not
+    // known (calls without credits in a collection counted in credits).
+    if (w.month) return w.entitlement && !w.tb === !w.credits && x.pr60 != null ? x.pr60 * 100 / w.entitlement : null;
     // By the week's cost per point; tokens of a model with no price (cost60 0) by its tokens per point.
     if (w.cost > 0 && x.cost60 > 0) return x.cost60 / (w.cost / w.pct);
     return w.tok > 0 && x.tok60 > 0 ? x.tok60 / (w.tok / w.pct) : null;
@@ -1640,8 +1642,9 @@ export default class Usage extends View {
       list.child(this.groupHead(t, agent, GROUPS[agent], agent, [
         div().font_family(MONO).whitespace_nowrap().child(tokens(g.T)),
         // Copilot's: what its calls were charged in its unit, in place of dollars. A model
-        // whose records carry no credits, in a collection counted in credits, says nothing.
-        div().flex_none().text_right().font_family(MONO).text_color(t.dim).whitespace_nowrap().child(agent === "copilot" ? `≈ ${charge(g.pr ?? 0, g.credits)}` : g.cost > 0 ? money(g.cost, g.est) : "").when(agent !== "copilot", (d) => d.w(USD_W)),
+        // whose records carry no credits, in a collection counted in credits, says nothing, and
+        // so does the group when no model shown has any (a project filter).
+        div().flex_none().text_right().font_family(MONO).text_color(t.dim).whitespace_nowrap().child(agent === "copilot" ? (g.pr === undefined ? "" : `≈ ${charge(g.pr, g.credits)}`) : g.cost > 0 ? money(g.cost, g.est) : "").when(agent !== "copilot", (d) => d.w(USD_W)),
       ]));
       if (this.folds[agent]) return;
       // The models under 1% of the range's tokens are one last dim line, so both groups
