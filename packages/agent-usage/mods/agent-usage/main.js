@@ -807,7 +807,9 @@ export default class Usage extends View {
   headline(t, lay) {
     const notes = this.reading().verdicts;
     const row = (lay.stackNotes ? v_flex() : h_flex()).flex_none().min_h(lay.headlineH)
-      .px(PAD).pt(6).pb(10).gap(lay.stackNotes ? 8 : CHART_GAP);
+      .px(PAD).pt(6).pb(10).gap(lay.stackNotes ? 8 : CHART_GAP)
+      // Side by side their second lines wrap differently: top-aligned, the titles stay level.
+      .when(!lay.stackNotes, (d) => d.items_start());
     // One size for every forecast: the largest that keeps the longest on one line in its column,
     // measured as if it had at least HEADLINE_ROOM characters, so a longer one still fits.
     const n = Math.max(1, notes.length);
