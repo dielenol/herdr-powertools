@@ -11,8 +11,8 @@
 // publishes its limits to the widget. Its refresh button reads every agent immediately using the
 // same light poll. An agent turned off in Power Tools Settings (usage-agents.js) is not read.
 //
-// Each agent has a row for its most urgent window. Hovering previews its forecast in the shared
-// footer. The rail keeps every icon and percentage, with the full reading on hover. With three
+// Each agent has a row for its most urgent window. Hovering any row previews its reading in the
+// shared footer. The rail keeps every icon and percentage, with the full reading on hover. With three
 // rows, the layout's `usage-side` block grows from SIDE_H to SIDE_H3 (and back), and only from
 // those heights: a block of another height is the person's, and keeps it.
 
@@ -311,7 +311,8 @@ export default class Glance {
 
   tip(x) {
     if (x.reset) return `${x.label} · Awaiting reading since the reset`;
-    return `${x.label}${x.weekly ? " week" : x.month ? " month" : ""} · ${x.pct}% used · ${x.words}${x.rate ? ` · last hour ${x.rate}` : ""}`;
+    const reading = x.old && x.level !== "out" ? x.words : `${x.pct}% used · ${x.words}`;
+    return `${x.label}${x.weekly ? " week" : x.month ? " month" : ""} · ${reading}${x.rate ? ` · last hour ${x.rate}` : ""}`;
   }
 
   side(t, rows, width) {
@@ -322,23 +323,26 @@ export default class Glance {
       .child(this.refreshButton(t)));
 
     const mono = MONO();
+    const preview = (row, x) => row.id(`usage-row-${x.agent}`)
+      .when(width < 250, (d) => d.tooltip(this.tip(x)))
+      .on_hover((over, cx) => {
+        if (!over && this.hoverAgent !== x.agent) return;
+        this.hoverAgent = over ? x.agent : null;
+        cx.notify();
+      });
     if (rows.length === 1) {
       const x = rows[0];
-      el.child(h_flex().gap(5).items_center()
+      const row = preview(v_flex().gap(4), x);
+      row.child(h_flex().gap(5).items_center()
         .child(agentIcon(x.agent, 12))
         .child(div().flex_1().text_size(11.5).text_color(x.old ? t.dim : t.muted).child(x.weekly ? `${x.label} week` : x.month ? `${x.label} month` : x.label))
         .when(!x.reset, (d) => d.child(div().font_family(mono).text_size(13).font_semibold().text_color(x.old ? t.dim : t.foreground).child(`${x.pct}%`))));
-      if (!x.reset) el.child(this.track(t, x, 4, 8));
+      if (!x.reset) row.child(this.track(t, x, 4, 8));
+      el.child(row);
     } else {
       el.gap(5);
       for (const x of rows) {
-        const row = h_flex().id(`usage-row-${x.agent}`).h(13).gap(width < 210 ? 4 : 8).items_center()
-          .when(width < 250, (d) => d.tooltip(this.tip(x)))
-          .on_hover((over, cx) => {
-            if (!over && this.hoverAgent !== x.agent) return;
-            this.hoverAgent = over ? x.agent : null;
-            cx.notify();
-          });
+        const row = preview(h_flex().h(13).gap(width < 210 ? 4 : 8).items_center(), x);
         row.child(h_flex().w(width < 210 ? 62 : 74).flex_none().gap(5).items_center()
           .child(agentIcon(x.agent, 12))
           .child(div().text_size(11.5).text_color(x.old ? t.dim : t.muted).child(x.label)))
@@ -350,12 +354,16 @@ export default class Glance {
     }
 
     const x = widgetForecast(rows, this.hoverAgent);
-    const color = x.old ? t.dim : x.level === "ok" ? t.muted : levelColor(x.level, t);
-    const footer = h_flex().id("usage-forecast").gap(6).items_center().text_size(11.5)
-      .tooltip(x.agent ? this.tip(x) : rows.map((r) => this.tip(r)).join("\n"))
-      .when(Boolean(x.agent), (d) => d.child(agentIcon(x.agent, 12)))
-      .child(div().flex_1().min_w(0).truncate().text_color(color).child(x.words));
-    if (x.rate && width >= 250) footer.child(div().flex_none().font_family(mono).text_size(11).text_color(t.muted).child(x.rate));
+    const footer = h_flex().id("usage-forecast").gap(6).items_center().text_size(11.5);
+    if (x) {
+      const color = x.old ? t.dim : x.level === "ok" ? t.muted : levelColor(x.level, t);
+      footer.tooltip(x.agent ? this.tip(x) : rows.map((r) => this.tip(r)).join("\n"));
+      if (x.agent) footer.child(agentIcon(x.agent, 12));
+      footer.child(div().flex_1().min_w(0).truncate().text_color(color).child(x.words));
+      if (x.rate && width >= 250) footer.child(div().flex_none().font_family(mono).text_size(11).text_color(t.muted).child(x.rate));
+    } else {
+      footer.child(div().flex_1());
+    }
     const working = agents().filter((a) => a.status === "working").length;
     if (working) footer.child(div().size(5).rounded(2.5).flex_none().bg(t.working).loop("opacity", { from: 0.25, to: 1, period: 1600 }))
       .child(div().flex_none().text_color(t.muted).child(String(working)));

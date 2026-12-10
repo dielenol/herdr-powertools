@@ -500,7 +500,7 @@ test('the widget: Copilot\'s reading from the limits step, its row, old after 6 
   assert.equal(widgetForecast(rows.slice(0, 2), null).words, 'both will last');
   const old = widgetRows(null, null, NOW + 7 * H, r)[0];
   assert.equal(old.old, true);
-  assert.match(old.words, /^as of /);
+  assert.match(old.words, /^45% used as of /);
   // Without Copilot, the rows are the two of before.
   assert.deepEqual(widgetRows(claude, codex, NOW), widgetRows(claude, codex, NOW, null));
 });
