@@ -340,11 +340,15 @@ export default class Glance {
       el.child(row);
     } else {
       el.gap(5);
+      // The names' column is as wide as the longest name ("Copilot Chat"), up to 45% of the row,
+      // and the bars start a clear gap after it.
+      const longest = Math.max(...rows.map((x) => x.label.length));
+      const nameW = Math.min(Math.round((width - 32) * 0.45), Math.max(width < 210 ? 62 : 74, 17 + Math.ceil(longest * 11.5 * 0.56)));
       for (const x of rows) {
-        const row = preview(h_flex().h(13).gap(width < 210 ? 4 : 8).items_center(), x);
-        row.child(h_flex().w(width < 210 ? 62 : 74).flex_none().gap(5).items_center()
+        const row = preview(h_flex().h(13).gap(width < 210 ? 6 : 10).items_center(), x);
+        row.child(h_flex().w(nameW).flex_none().gap(5).items_center()
           .child(agentIcon(x.agent, 12))
-          .child(div().text_size(11.5).text_color(x.old ? t.dim : t.muted).child(x.label)))
+          .child(div().min_w(0).truncate().text_size(11.5).text_color(x.old ? t.dim : t.muted).child(x.label)))
           .when(Boolean(x.reset), (d) => d.child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(x.words)))
           .when(!x.reset, (d) => d.child(div().flex_1().min_w(0).child(this.track(t, x, 4, 8)))
             .child(div().w(32).flex_none().text_right().font_family(mono).text_size(12).font_semibold().text_color(x.old ? t.dim : t.foreground).child(`${x.pct}%`)));

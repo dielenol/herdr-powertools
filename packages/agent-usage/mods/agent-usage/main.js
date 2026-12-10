@@ -85,15 +85,17 @@ const GREEN = "#3fae6a";
 
 // Type, px at zoom 1: words in the app's UI font, every figure in MONO.
 const MONO = "Geist Mono";
-const LABEL = 11.5, BODY = 13, SECTION = 15, FIGURE = 20, HEADLINE = 28;
+const LABEL = 11.5, BODY = 13, SECTION = 15, FIGURE = 20, HEADLINE = 22, HEADLINE_MIN = 15;
 const ROW_H_ = 20;
 const PAD = 24;
 const HEAD_H = 44;
 // The verdict: its height, the colored bar at its left included.
-const HEADLINE_H = 76, STACKED_HEADLINE_H = 112;
+const HEADLINE_H = 64, STACKED_HEADLINE_H = 112, STACKED_NOTE_H = 52, HEADLINE_ROOM = 30;
 // A ruler: its name row, the bar, the ruler under it; the space between two.
-const NAME_H = 24, BAR_H = 26, TICKS_H = 14, RULER_GAP = 10;
-const RULER_H = NAME_H + 4 + BAR_H + 5 + TICKS_H;
+const NAME_H = 24, BAR_H = 20, TICKS_H = 14, RULER_GAP = 8;
+// An agent's windows share a row two by two while each ruler has PAIR_MIN px.
+const PAIR_GAP = 36, PAIR_MIN = 520;
+const RULER_H = NAME_H + 3 + BAR_H + 3 + TICKS_H;
 // The chart row: a chart's least and most height, the gap between two charts, a chart's title.
 const CHART_MIN = 120, CHART_MAX = 180, CHART_GAP = 36, CHART_TITLE = 20;
 // Burning now under each chart: its heading, then `lines` rows (burnLines()), the same for every agent.
@@ -804,7 +806,13 @@ export default class Usage extends View {
     const notes = this.reading().verdicts;
     const row = (lay.stackNotes ? v_flex() : h_flex()).flex_none().min_h(lay.headlineH)
       .px(PAD).pt(6).pb(10).gap(lay.stackNotes ? 8 : CHART_GAP);
-    const size = lay.stackNotes ? 19 : lay.W >= 1100 ? HEADLINE : 22;
+    // One size for every forecast: the largest that keeps the longest on one line in its column,
+    // measured as if it had at least HEADLINE_ROOM characters, so a longer one still fits.
+    const n = Math.max(1, notes.length);
+    const inner = lay.W - 2 * PAD;
+    const room = (lay.stackNotes ? inner : (inner - (n - 1) * CHART_GAP) / n) - 13;
+    const longest = Math.max(HEADLINE_ROOM, ...notes.map((v) => v.one.length));
+    const size = Math.max(HEADLINE_MIN, Math.min(lay.stackNotes ? 19 : HEADLINE, Math.floor(room / (longest * 0.56))));
     const draw = (v) => {
       // A verdict from a reading of its own (Copilot Free's Chat balance) is as old as that reading.
       const stale = v.agent !== "codex" && ((v.at ? Date.now() - v.at : this.age(v.agent)) ?? 0) > STALE_DIM;
@@ -835,9 +843,38 @@ export default class Usage extends View {
       return el.child(div().h(NAME_H).text_size(BODY).text_color(t.muted)
         .child(w?.stale ? `No reading since the reset ${when(w.stale, Date.now())}.` : "No limit reading yet."));
     }
-    rulers.forEach((r, i) => el.child(this.ruler(t, r).when(i > 0, (d) => d.mt(RULER_GAP))));
+    const W = this.rulerW;
+    const half = W ? (W - PAIR_GAP) / 2 : null;
+    this.rulerRows(W).forEach((row, i) => {
+      let line;
+      if (row.length === 1) line = this.ruler(t, row[0], W);
+      else {
+        // One reading's age is said once a row: Copilot Free's two balances come from one reading.
+        const said = (r) => (r.balance ? ago(r.balance.at, Date.now()) : null);
+        const once = said(row[0]) !== null && said(row[0]) === said(row[1]);
+        line = h_flex().flex_none().items_start()
+          .child(this.ruler(t, row[0], half))
+          .child(this.ruler(t, row[1], half, once).ml(PAIR_GAP));
+      }
+      el.child(line.when(i > 0, (d) => d.mt(RULER_GAP)));
+    });
     for (const agent of waiting) el.child(this.quotaRow(t, agent, "Awaiting reading"));
     return el;
+  }
+
+  // The rulers in rows: each agent's together, in the order of its first (a week, then its shorter
+  // window; Copilot Free's Chat, then Completions), two to a row while each has PAIR_MIN px.
+  rulerRows(W) {
+    const by = new Map();
+    for (const r of this.reading().rulers) {
+      if (!by.has(r.agent)) by.set(r.agent, []);
+      by.get(r.agent).push(r);
+    }
+    const width = W ?? (this.dims?.width ?? 1280) - 2 * PAD;
+    const step = (width - PAIR_GAP) / 2 >= PAIR_MIN ? 2 : 1;
+    const rows = [];
+    for (const list of by.values()) for (let i = 0; i < list.length; i += step) rows.push(list.slice(i, i + step));
+    return rows;
   }
 
   quotaRow(t, agent, text) {
@@ -846,11 +883,11 @@ export default class Usage extends View {
   }
 
   // One limit: its name and where it stands; the bar (what each project ate, what this pace will
-  // burn, what is spare, and today's even pace); the ruler of its days.
-  ruler(t, r) {
+  // burn, what is spare, and today's even pace); the ruler of its days. W is its width; `quiet`
+  // leaves out how old its reading is, when the ruler beside it says it.
+  ruler(t, r, W, quiet = false) {
     const b = r.block;
     const now = this.snap.at;
-    const W = this.rulerW;
     // Claude's and Copilot's readings are not their own use's: old ones say so, and Copilot's
     // always says how old it is.
     const age = r.balance ? Date.now() - r.balance.at : r.agent === "codex" ? null : this.age(r.agent);
@@ -862,19 +899,23 @@ export default class Usage extends View {
     const dryTime = p?.runsOutAt ? dryAt(p.runsOutAt) : null;
     const end = out ? 100 : Math.min(100, p?.projected ?? b.pct);
     // Row 1: the name, the plan; where it stands.
-    const row1 = h_flex().h(NAME_H).flex_none().gap(10).items_center().text_color(dim ? t.dim : t.foreground)
-      .child(h_flex().gap(7).items_center().child(agentIcon(r.agent, 15)).child(div().text_size(SECTION).font_semibold().child(r.name)))
-      .when(Boolean(r.plan), (d) => d.child(div().text_size(BODY).text_color(t.dim).child(r.plan)))
+    // Narrow, the plan gives way first (whole in its tooltip), and nothing draws past the ruler.
+    const row1 = h_flex().h(NAME_H).flex_none().gap(10).items_center().overflow_hidden().text_color(dim ? t.dim : t.foreground)
+      .when(Boolean(W), (d) => d.w(W))
+      .child(h_flex().flex_none().gap(7).items_center().child(agentIcon(r.agent, 15)).child(div().text_size(SECTION).font_semibold().whitespace_nowrap().child(r.name)))
+      .when(Boolean(r.plan), (d) => d.child(div().id(`usage-plan-${r.id}`).min_w(0).truncate().text_size(BODY).text_color(t.dim).tooltip(r.plan).child(r.plan)))
       .child(div().flex_1());
-    if (stale && r.agent === "copilot") {
+    if (quiet) {
+      // The ruler beside it says how old the reading is.
+    } else if (stale && r.agent === "copilot") {
       const at = r.balance?.at ?? this.snap.weeks.copilot.at;
-      row1.child(div().id(`usage-read-${r.id}`).text_size(LABEL).text_color(t.dim).tooltip(r.balance ? BALANCE_READ : sharedQuota(this.snap.weeks.copilot.tb)).child(`read ${ago(at, Date.now())}`));
+      row1.child(div().flex_none().whitespace_nowrap().id(`usage-read-${r.id}`).text_size(LABEL).text_color(t.dim).tooltip(r.balance ? BALANCE_READ : sharedQuota(this.snap.weeks.copilot.tb)).child(`read ${ago(at, Date.now())}`));
     } else if (stale) {
       const at = this.snap.weeks[r.agent].at;
-      row1.child(div().text_size(LABEL).text_color(t.dim).child(`at ${Date.now() - at > 86_400_000 ? `${short(at)} ` : ""}${clock(at)}`));
+      row1.child(div().flex_none().whitespace_nowrap().text_size(LABEL).text_color(t.dim).child(`at ${Date.now() - at > 86_400_000 ? `${short(at)} ` : ""}${clock(at)}`));
     }
-    row1.child(div().text_size(BODY).text_color(dim ? t.dim : t.muted).child(out ? "dry" : paceWords(b)));
-    row1.child(div().font_family(MONO).text_size(FIGURE).font_semibold().child(`${Math.round(b.pct)}%`));
+    row1.child(div().flex_none().whitespace_nowrap().text_size(BODY).text_color(dim ? t.dim : t.muted).child(out ? "dry" : paceWords(b)));
+    row1.child(div().flex_none().whitespace_nowrap().font_family(MONO).text_size(FIGURE).font_semibold().child(`${Math.round(b.pct)}%`));
     // What can't stand in the bar stands here, after the percentage.
     const x = (v) => Math.max(0, Math.min(100, v)) / 100 * (W ?? 0);
     const dryWords = dryTime ? `dry ${whenShort(dryTime, now)}` : null;
@@ -882,15 +923,15 @@ export default class Usage extends View {
     const hatchW = x(end) - x(b.pct);
     const dryInside = dryWords && hatchW >= textW(dryWords, LABEL) + 16;
     const endInside = endWords && (W ?? 0) - x(end) >= textW(endWords, LABEL) + 10;
-    if (dryWords && !dryInside) row1.child(div().text_size(BODY).text_color(dim ? t.dim : tone).child(dryWords));
-    if (endWords && !endInside && W) row1.child(div().text_size(BODY).text_color(t.muted).child(endWords));
-    row1.child(div().text_size(BODY).text_color(dim ? t.dim : t.muted).child(out ? `until ${whenShort(b.resets, now)}` : `resets ${whenShort(b.resets, now)}`));
+    if (dryWords && !dryInside) row1.child(div().flex_none().whitespace_nowrap().text_size(BODY).text_color(dim ? t.dim : tone).child(dryWords));
+    if (endWords && !endInside && W) row1.child(div().flex_none().whitespace_nowrap().text_size(BODY).text_color(t.muted).child(endWords));
+    row1.child(div().flex_none().whitespace_nowrap().text_size(BODY).text_color(dim ? t.dim : t.muted).child(out ? `until ${whenShort(b.resets, now)}` : `resets ${whenShort(b.resets, now)}`));
     const el = v_flex().id(`usage-ruler-${r.id}`).flex_none().cursor_pointer()
       .on_click((_e, cx) => { this.focus = r.agent; cx.notify(); })
       .child(row1);
     if (!W) return el.child(div().h(BAR_H + TICKS_H));
     // Row 2: the bar.
-    const bar = div().relative().mt(4).w(W).h(BAR_H).flex_none().rounded(5).bg(t.hover);
+    const bar = div().relative().mt(3).w(W).h(BAR_H).flex_none().rounded(4).bg(t.hover);
     let at = 0;
     const segs = [];
     if (r.week && r.view?.pts) {
@@ -911,14 +952,14 @@ export default class Usage extends View {
       const c = k === undefined ? t.muted : k === null ? t.dim : this.color(k, t);
       const seg = div().id(`usage-rs-${r.id}-${i}`).absolute().left(w0).top(0).w(w1 - w0).h(BAR_H)
         .bg(dim ? t.dim : fade(c, lit ? 1 : 0.3)).border_r(2).border_color(t.popover)
-        .when(i === 0, (d) => d.rounded_l(5));
+        .when(i === 0, (d) => d.rounded_l(4));
       if (k !== undefined) seg.on_hover((on, cx) => (on ? this.hoverOn(k, cx, r.id) : this.hoverOff(k, cx)));
       // A segment wide enough carries its name and points.
       if (k !== undefined) {
         const nm = k === null ? "other" : this.name(k);
         const pts = String(Math.round(v));
         if (w1 - w0 - 2 >= textW(nm, LABEL) + pts.length * 7.5 + 16) {
-          seg.child(h_flex().size_full().px(7).gap(5).items_center().text_size(LABEL).text_color(t.popover)
+          seg.child(h_flex().size_full().px(7).gap(5).items_center().text_size(LABEL).line_height(1).text_color(t.popover)
             .child(div().min_w(0).truncate().font_semibold().child(nm))
             .child(div().font_family(MONO).child(pts)));
         }
@@ -935,8 +976,8 @@ export default class Usage extends View {
       if (hp) hatch.child(window.paint_path(hp, Background.pattern_slash(fade(hc, 0.75), 1.5, 6)).absolute().top(0).left(0).size_full());
       bar.child(hatch);
       if (dryInside) {
-        bar.child(div().absolute().right(8).top(5).px(5).h(16).rounded(3).bg(t.popover).flex().items_center()
-          .text_size(LABEL).text_color(dim ? t.dim : tone).whitespace_nowrap().child(dryWords));
+        bar.child(div().absolute().right(8).top(1).px(5).h(BAR_H - 2).rounded(3).bg(t.popover).flex().items_center()
+          .text_size(LABEL).line_height(1).text_color(dim ? t.dim : tone).whitespace_nowrap().child(dryWords));
       }
     }
     if (endInside) {
@@ -944,7 +985,7 @@ export default class Usage extends View {
         .text_size(LABEL).text_color(t.muted).whitespace_nowrap().child(endWords));
     }
     // Where today is: the even pace.
-    bar.child(div().absolute().left(x(b.even) - 1).top(-3).w(2).h(BAR_H + 9).bg(dim ? t.dim : t.foreground));
+    bar.child(div().absolute().left(x(b.even) - 1).top(-3).w(2).h(BAR_H + 6).bg(dim ? t.dim : t.foreground));
     // The hovered segment's chip, above the bar.
     if (this.hoverRuler === r.id && this.hoverProject && r.week) {
       const k = this.hoverProject;
@@ -966,7 +1007,7 @@ export default class Usage extends View {
 
   ticks(t, r, W, now) {
     const b = r.block;
-    const el = div().relative().w(W).h(TICKS_H).flex_none().mt(5);
+    const el = div().relative().w(W).h(TICKS_H).flex_none().mt(3);
     const start = b.start, end = b.resets;
     if (r.week || r.balance) {
       const month = Boolean(r.balance || r.view?.month);
@@ -1950,7 +1991,7 @@ export default class Usage extends View {
   fit() {
     const W = this.dims?.width ?? 1280, H = this.dims?.height ?? 1040;
     const clamp = (v, a, b) => Math.max(a, Math.min(b, Math.round(v)));
-    const n = this.snap ? this.reading().rulers.length : 2;
+    const n = this.snap ? this.rulerRows(W - 2 * PAD).length : 2;
     const waitingH = this.reading().waiting.length * NAME_H;
     const rulersH = n ? n * RULER_H + (n - 1) * RULER_GAP + waitingH : waitingH || NAME_H;
     const earlier = this.earlierGroups().length + this.earlierMonths().length > 0;
@@ -1967,7 +2008,7 @@ export default class Usage extends View {
     const wideAt = this.weekly().length > 2 ? WIDE_THREE : WIDE_CHARTS;
     const notes = this.reading().verdicts.length;
     const stackNotes = W < wideAt && notes > 1;
-    const headlineH = stackNotes ? STACKED_HEADLINE_H + (notes - 2) * (STACKED_HEADLINE_H - HEADLINE_H + 16) : HEADLINE_H;
+    const headlineH = stackNotes ? STACKED_HEADLINE_H + (notes - 2) * STACKED_NOTE_H : HEADLINE_H;
     const one = HEAD_H + headlineH + rulersH + CHART_FIXED + burnH(burn) + (this.failed ? 36 : 0);
     const spare = H - one - 1 - TOOLBAR_H - yearH;
     let chart, lower;
