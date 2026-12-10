@@ -1180,11 +1180,15 @@ test('Codex weeks: a temporary later reset does not hide the week that actually 
   const now = Date.parse('2026-11-30T14:00:00Z');
   const read = (flags = []) => run(home, ['--now', String(now), ...flags]);
   const expected = [{ resets: old, peak: 100 }, { resets: early, peak: 72 }];
+  // In the dialog each was cut short when the next window started, a week before its own reset:
+  // the early one by the old one (22 Nov), the old one by the current one (28 Nov). The temporary
+  // one cuts nothing.
+  const cut = [{ resets: early, peak: 72, ended: old - 7 * 86400000 }, { resets: old, peak: 100, ended: current - 7 * 86400000 }];
   for (const flags of [['--no-state'], []]) {
     const doc = read(flags);
     assert.deepEqual(doc.limits.codex.weeks, expected);
     assert.equal(doc.limits.codex.week.pct, 12);
-    assert.deepEqual(weekView(prepare([{ machine: null, doc }], now), now, 'codex').earlier, [...expected].reverse());
+    assert.deepEqual(weekView(prepare([{ machine: null, doc }], now), now, 'codex').earlier, cut);
   }
   fs.unlinkSync(oldFile);
   assert.deepEqual(read().limits.codex.weeks, expected);

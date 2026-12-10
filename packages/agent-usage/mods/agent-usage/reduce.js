@@ -98,8 +98,9 @@ export function tokens(v) {
 
 // A weekly window that ends at `resets`, as its days: "9–15 Nov", "30 Nov – 6 Dec". Its last
 // day is the one 12 hours before the reset (a reset on Sunday morning ends the week on Saturday).
-export function weekSpan(resets) {
-  const a = new Date(resets - 7 * DAY_MS), b = new Date(resets - 12 * 3_600_000);
+// A week that `ended` early (a Codex window cut short) ends on that day instead.
+export function weekSpan(resets, ended) {
+  const a = new Date(resets - 7 * DAY_MS), b = new Date(ended ?? resets - 12 * 3_600_000);
   if (a.getMonth() === b.getMonth()) return `${a.getDate()}–${b.getDate()} ${MONTHS[b.getMonth()]}`;
   return `${a.getDate()} ${MONTHS[a.getMonth()]} – ${b.getDate()} ${MONTHS[b.getMonth()]}`;
 }
@@ -412,9 +413,19 @@ export function weekView(data, now, agent = "claude") {
   const days = month ? MONTH_MAX_DAYS : undefined;
   const more = month ? { month: true, ...(lim?.free && { free: lim.free }), entitlement: lim?.entitlement ?? null, unlimited: lim?.unlimited === true,
     credits: data.credits === true, tb: lim?.tb === true } : {};
+  // A week cut short: the next window (the current one for the newest) started, its reset less a
+  // week, over 3 hours before this one's reset: Codex's server moved the reset or ended it early.
+  // `ended` is when that window started. A gap between windows is no move: Codex starts a window
+  // at the first use after the last one. Claude's resets are seven days apart: none is marked
+  // unless one moves. Worked out here, not in the collector, which is at its size cap.
   const earlier = (Array.isArray(month ? lim?.months : lim?.weeks) ? (month ? lim.months : lim.weeks) : [])
     .filter((w) => w && typeof w.peak === "number" && (!week?.resets || w.resets < week.resets - 3 * HOUR_MS))
-    .sort((a, b) => b.resets - a.resets).slice(0, month ? 12 : 6).reverse().map((w) => ({ resets: w.resets, peak: w.peak }));
+    .sort((a, b) => b.resets - a.resets)
+    .map((w, i, all) => {
+      const next = (i ? all[i - 1].resets : week?.resets ?? NaN) - WEEK_MS;
+      return { resets: w.resets, peak: w.peak, ...(!month && next < w.resets - 3 * HOUR_MS && { ended: next }) };
+    })
+    .slice(0, month ? 12 : 6).reverse();
   // Without a reading the projects of the last seven days still get their colors.
   if (!week || week.pct == null || !week.resets || week.resets <= now) {
     const rows = windowRows(data, agent, now - (month ? len : WEEK_MS), now, month);

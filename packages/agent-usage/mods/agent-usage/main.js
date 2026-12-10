@@ -139,6 +139,8 @@ function ago(ms, now) {
   if (m < 24 * 60) return `${Math.floor(m / 60)} h ago`;
   return `on ${dayWord(ms, now)} ${clock(ms)}`;
 }
+// How much sooner than due a week reset: "18 h", from two days "4 days".
+const early = (ms) => (ms < 48 * 3_600_000 ? `${Math.max(1, Math.round(ms / 3_600_000))} h` : `${Math.round(ms / 86_400_000)} days`);
 const commas = (n) => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 // "$4,818"; under a dollar "<$1"; "≈" when `est`, the estimated part, is 5% of it or more.
 function money(v, est) {
@@ -1483,7 +1485,7 @@ export default class Usage extends View {
 
   title(text, right, t) {
     const el = h_flex().flex_none().h(22).mb(6).items_center().child(div().flex_1().text_size(SECTION).font_semibold().child(text));
-    if (right) el.child(div().text_size(LABEL).text_color(t.dim).child(right));
+    if (right) el.child(div().min_w(0).truncate().text_size(LABEL).text_color(t.dim).child(right));
     return el;
   }
 
@@ -1912,7 +1914,7 @@ export default class Usage extends View {
     if (groups.length) {
       // The hovered week's days and peak, at the title's right end: a line reserved already.
       const hw = this.hoverWeek?.agent === "copilot" ? null : this.hoverWeek;
-      const said = hw ? `${groups.length > 1 ? `${AGENTS[hw.agent]}, ` : ""}${weekSpan(hw.resets)}: ${hw.peak >= 100 ? "ran dry" : `${Math.round(hw.peak)}%`}` : null;
+      const said = hw ? `${groups.length > 1 ? `${AGENTS[hw.agent]}, ` : ""}${weekSpan(hw.resets, hw.ended)}: ${hw.peak >= 100 ? "ran dry" : `${Math.round(hw.peak)}%`}${hw.ended ? `, reset ${early(hw.resets - hw.ended)} early` : ""}` : null;
       ew.child(this.title("Earlier weeks", said, t));
       const h = groups.length === 1 && !monthGroups.length ? 2 * EARLIER_H + 8 : EARLIER_H;
       // One pitch for both rows, from the room between the label and the percentage and the
@@ -1944,22 +1946,27 @@ export default class Usage extends View {
   // An agent's weeks before this one, oldest left, on one scale to 100%, colored by where they
   // ended, `h` px tall, `pitch` apart, the newest against the percentage. A week that ran dry
   // has a cap in the foreground color on its bar, so it doesn't differ from a tight one by color
-  // alone. The pointer on a week names it in the title (hoverWeek).
+  // alone. A Codex week whose reset moved, so it ended before its week was out (`ended`), has a
+  // dashed outline over its slot. The pointer on a week names it in the title (hoverWeek).
   earlierWeeks(t, agent, shown, h, pitch) {
     const bw = Math.max(4, Math.min(EARLIER_BAR_MAX, Math.round(pitch * 0.7)));
     // Each week a bar on a track of the full height, so a low week reads as low.
     const area = div().relative().h(h).w(Math.ceil(shown.length * pitch)).flex_none();
     shown.forEach((wk, i) => {
-      const v = Math.max(2, Math.min(100, wk.peak) / 100 * h);
+      // A week cut short (its reset moved): a dashed outline on its track, the fill and the cap
+      // inset 2 px inside it, so the dashes show on a full bar too.
+      const o = wk.ended ? 2 : 0, fw = bw - 2 * o, fh = h - 2 * o;
+      const v = Math.max(2, Math.min(100, wk.peak) / 100 * fh);
       const on = this.hoverWeek?.agent === agent && this.hoverWeek?.resets === wk.resets;
       const bar = div().id(`usage-ew-${agent}-${i}`).absolute().left(Math.round(i * pitch + (pitch - bw))).top(0).w(bw).h(h)
         .on_hover((hov, cx) => {
-          if (hov) { if (!on) { this.hoverWeek = { agent, resets: wk.resets, peak: wk.peak }; cx.notify(); } }
+          if (hov) { if (!on) { this.hoverWeek = { agent, resets: wk.resets, peak: wk.peak, ended: wk.ended }; cx.notify(); } }
           else if (this.hoverWeek?.agent === agent && this.hoverWeek?.resets === wk.resets) { this.hoverWeek = null; cx.notify(); }
         })
-        .child(div().absolute().left(0).top(0).w(bw).h(h).rounded(1.5).bg(on ? t.selected : t.hover))
-        .child(div().absolute().left(0).top(h - v).w(bw).h(v).rounded(1.5).bg(levelColor(endLevel(wk.peak), t)));
-      if (wk.peak >= 100) bar.child(div().absolute().left(0).top(0).w(bw).h(2).rounded_t(1.5).bg(t.foreground));
+        .child(div().absolute().left(0).top(0).w(bw).h(h).rounded(1.5).bg(on ? t.selected : t.hover)
+          .when(o > 0, (d) => d.border(1).border_dashed().border_color(t.muted)))
+        .child(div().absolute().left(o).top(o + fh - v).w(fw).h(v).rounded(1.5).bg(levelColor(endLevel(wk.peak), t)));
+      if (wk.peak >= 100) bar.child(div().absolute().left(o).top(o).w(fw).h(2).rounded_t(1.5).bg(t.foreground));
       area.child(bar);
     });
     const last = shown[shown.length - 1];

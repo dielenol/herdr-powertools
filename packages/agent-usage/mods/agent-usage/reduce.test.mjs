@@ -336,6 +336,19 @@ test('the colors: the limits\' claims first, then the range\'s own biggest, six 
   assert.equal(rangeView(data, 'month', null, now, ['k1', 'k2', 'k3', 'k4', 'k5', 'k6', 'k7']).segKeys.length, 6);
 });
 
+test('Codex\'s earlier weeks: a week cut short by the next window is marked, a gap is not', () => {
+  const D = 86_400_000;
+  // Newest first: 2 days cut off by the current window; a whole week; 10 idle days; cut by 5 days.
+  const weeks = [{ resets: resets - 5 * D, peak: 13 }, { resets: resets - 12 * D, peak: 100 }, { resets: resets - 29 * D, peak: 4 }, { resets: resets - 31 * D, peak: 7 }];
+  const d = prepare([{ machine: null, doc: { ...here, limits: { ...here.limits, codex: { ...here.limits.codex, weeks } } } }], now);
+  assert.deepEqual(weekView(d, now, 'codex').earlier, [
+    { resets: resets - 31 * D, peak: 7, ended: resets - 36 * D },
+    { resets: resets - 29 * D, peak: 4 },
+    { resets: resets - 12 * D, peak: 100 },
+    { resets: resets - 5 * D, peak: 13, ended: resets - 7 * D },
+  ]);
+});
+
 test('Codex\'s week: its own trail, its estimate as the weight, its earlier weeks', () => {
   const rows = [
     row({ d: day(0), h: 10, agent: 'codex', model: 'gpt-5.5', project: '/fixtures/u/c', cost: 4, est: true, tk: 4000 }),
@@ -561,4 +574,7 @@ test('tokens: a value that rounds to 1000 of a unit is said in the next one', ()
 test('weekSpan: the days of a weekly window', () => {
   assert.equal(weekSpan(new Date(2026, 10, 16, 6, 0).getTime()), '9–15 Nov');
   assert.equal(weekSpan(new Date(2026, 11, 7, 6, 0).getTime()), '30 Nov – 6 Dec');
+  // Cut short: it ends on the day it stopped.
+  assert.equal(weekSpan(new Date(2026, 10, 29, 16, 0).getTime(), new Date(2026, 10, 28, 22, 0).getTime()), '22–28 Nov');
+  assert.equal(weekSpan(new Date(2026, 11, 9, 8, 0).getTime(), new Date(2026, 11, 3, 8, 0).getTime()), '2–3 Dec');
 });

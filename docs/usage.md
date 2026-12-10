@@ -24,7 +24,7 @@ Tokens are the unit everywhere: input, output, cache write and cache read togeth
 
 ## The year
 
-A calendar of the last twelve months, the busiest day, the active days and the longest streak, and the highest recorded usage in each earlier week, and in each of Copilot's earlier months (twelve kept), in a row of their own. The bars are green, amber from 85%, and red at 100%. If Codex briefly reports a later reset date and then returns to the original window, that temporary window is left out.
+A calendar of the last twelve months, the busiest day, the active days and the longest streak, and the highest recorded usage in each earlier week, and in each of Copilot's earlier months (twelve kept), in a row of their own. The bars are green, amber from 85%, and red at 100%. If Codex briefly reports a later reset date and then returns to the original window, that temporary window is left out. A Codex week that ended before its reset date, because OpenAI started the next window early or moved the reset, has a dashed outline. Point at it to see the days it really lasted and how early it reset ("22–28 Nov: ran dry, reset 18 h early").
 
 ## The sidebar widget
 
