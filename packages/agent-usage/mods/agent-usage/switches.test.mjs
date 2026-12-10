@@ -78,3 +78,24 @@ test("the panel retires a known quota on reset and shows the new week's zero", (
   assert.equal(mod.reading().waiting.length, 0);
   assert.equal(mod.reading().rulers[0].block.pct, 0);
 });
+
+test("an open panel retires each Copilot Free balance at its own reset", () => {
+  let now = Date.now();
+  const chatReset = now + HOUR_MS, completionsReset = now + 2 * HOUR_MS;
+  const balance = resets => ({ pct: 25, remaining: 150, entitlement: 200, at: now,
+    start: resets - 30 * 24 * HOUR_MS, resets });
+  const free = { chat: balance(chatReset), completions: balance(completionsReset) };
+  const mod = view(source("main.js"), { HOUR_MS, WEEK_MS, AGENT_LIST: AGENTS, AGENT_IDS, byDanger, limitBlock, verdict,
+    Date: class extends Date { static now() { return now; } } });
+  mod.version = 1;
+  mod.snap = { at: now, weeks: { copilot: { at: now, none: true, free } } };
+  assert.deepEqual(Array.from(mod.reading().rulers, r => r.name), ["Copilot Chat", "Copilot Completions"]);
+  assert.equal(mod.reading().verdicts[0].at, free.chat.at);
+  now = chatReset;
+  assert.deepEqual(Array.from(mod.reading().rulers, r => r.name), ["Copilot Completions"]);
+  assert.equal(mod.reading().verdicts.length, 0);
+  assert.equal(mod.reading().waiting.length, 0);
+  now = completionsReset;
+  assert.equal(mod.reading().rulers.length, 0);
+  assert.deepEqual([...mod.reading().waiting], ["copilot"]);
+});

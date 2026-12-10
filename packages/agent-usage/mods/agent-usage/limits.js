@@ -270,8 +270,10 @@ export function widgetRows(claude, codex, now, copilot = null) {
   add("claude", "Claude 5h", claude?.fiveHour, 5 * HOUR_MS);
   add("codex", "Codex", codex?.week, WEEK_MS);
   if (codex?.short) add("codex", `Codex ${dur(codex.short.windowMs)}`, codex.short, codex.short.windowMs);
-  if (!copilot?.unlimited && copilot?.resets && (copilot.start || copilot.resets <= now)) {
-    add("copilot", "Copilot", copilot, copilot.resets - copilot.start);
+  const chat = copilot?.free?.chat;
+  const quota = chat && (chat.resets > now || copilot.pct == null) ? chat : copilot;
+  if (quota?.resets && !quota.unlimited && (quota.pct != null || !quota.start)) {
+    add("copilot", quota === chat ? "Copilot Chat" : "Copilot", quota, quota.resets - quota.start);
   }
   const ranked = blocks.sort((a, b) => b.rank - a.rank || b.priority - a.priority);
   const rows = [];
@@ -283,7 +285,7 @@ export function widgetRows(claude, codex, now, copilot = null) {
       continue;
     }
     const { label, weekly, b } = worst;
-    const reading = agent === "claude" ? claude : agent === "copilot" ? copilot : codex?.week;
+    const reading = agent === "claude" ? claude : agent === "copilot" ? quota : codex?.week;
     const stale = agent !== "codex" && old(reading);
     const bu = weekly && !stale ? burn(reading, reading.at ?? now, now) : null;
     const pct = Math.round(b.pct);

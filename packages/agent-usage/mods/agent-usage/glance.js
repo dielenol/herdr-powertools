@@ -78,10 +78,9 @@ function snapshotCodex(s) {
 function snapshotCopilot(s) {
   const w = s?.weeks?.copilot;
   if (!w || w.at == null) return null;
-  if (w.unlimited) return { at: w.at, pct: null, resets: null, start: null, entitlement: null, unlimited: true };
-  if (w.stale) return { at: w.at, resets: w.stale, pct: null };
-  if (w.none) return null;
-  return { at: w.at, pct: w.pct, resets: w.end, start: w.start, entitlement: w.entitlement ?? null, unlimited: false };
+  if (w.none && !w.stale && !w.free && !w.unlimited && w.entitlement !== 0) return null;
+  return { at: w.at, pct: w.pct ?? null, resets: w.end ?? w.stale ?? null, start: w.start ?? null,
+    entitlement: w.entitlement ?? null, unlimited: w.unlimited === true, ...(w.free && { free: w.free }) };
 }
 
 function snapshotLimits(s) {
