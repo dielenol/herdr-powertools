@@ -1912,10 +1912,7 @@ export default class Usage extends View {
     const areaW = Math.max(EARLIER_PITCH_MIN, lay.earlierW - EARLIER_LABEL - 8 - 6 - EARLIER_PCT);
     if (any) ew = v_flex().flex_1().min_w(0);
     if (groups.length) {
-      // The hovered week's days and peak, at the title's right end: a line reserved already.
-      const hw = this.hoverWeek?.agent === "copilot" ? null : this.hoverWeek;
-      const said = hw ? `${groups.length > 1 ? `${AGENTS[hw.agent]}, ` : ""}${weekSpan(hw.resets, hw.ended)}: ${hw.peak >= 100 ? "ran dry" : `${Math.round(hw.peak)}%`}${hw.ended ? `, reset ${early(hw.resets - hw.ended)} early` : ""}` : null;
-      ew.child(this.title("Earlier weeks", said, t));
+      ew.child(this.title("Earlier weeks", null, t));
       const h = groups.length === 1 && !monthGroups.length ? 2 * EARLIER_H + 8 : EARLIER_H;
       // One pitch for both rows, from the room between the label and the percentage and the
       // longer row, so the rows' weeks line up from the newest.
@@ -1925,14 +1922,15 @@ export default class Usage extends View {
     }
     // Copilot's months: a title and a row of their own, not lined up with the weeks.
     if (monthGroups.length) {
-      const hw = this.hoverWeek?.agent === "copilot" ? this.hoverWeek : null;
-      const said = hw ? `${monthOf(hw.resets)}: ${hw.peak >= 100 ? "ran dry" : `${Math.round(hw.peak)}%`}` : null;
       const [agent, earlier] = monthGroups[0];
       const most = Math.min(earlier.length, Math.floor(areaW / EARLIER_PITCH_MIN));
       const pitch = Math.min(areaW / most, EARLIER_BAR_MAX / 0.7);
-      ew.child(this.title("Earlier months", said, t).when(groups.length > 0, (d) => d.mt(8)))
+      ew.child(this.title("Earlier months", null, t).when(groups.length > 0, (d) => d.mt(8)))
         .child(this.earlierWeeks(t, agent, earlier.slice(-most), groups.length ? EARLIER_H : 2 * EARLIER_H + 8, pitch));
     }
+    // The week or month under the pointer, on a line of its own under the bars: always there, so
+    // nothing moves, and what is longer than the column goes on to a second line, never cut.
+    if (ew) ew.child(div().mt(5).min_h(14).line_height("14px").text_size(LABEL).text_color(t.dim).child(this.earlierWords(groups.length)));
     if (lay.yearOne) {
       const row = h_flex().items_start().gap(YEAR_GAP).child(cal).child(recs);
       if (ew) row.child(ew);
@@ -1947,7 +1945,7 @@ export default class Usage extends View {
   // ended, `h` px tall, `pitch` apart, the newest against the percentage. A week that ran dry
   // has a cap in the foreground color on its bar, so it doesn't differ from a tight one by color
   // alone. A Codex week whose reset moved, so it ended before its week was out (`ended`), has a
-  // dashed outline over its slot. The pointer on a week names it in the title (hoverWeek).
+  // dashed outline over its slot. The pointer on a week names it under the bars (hoverWeek).
   earlierWeeks(t, agent, shown, h, pitch) {
     const bw = Math.max(4, Math.min(EARLIER_BAR_MAX, Math.round(pitch * 0.7)));
     // Each week a bar on a track of the full height, so a low week reads as low.
@@ -1975,6 +1973,17 @@ export default class Usage extends View {
       .child(div().flex_1().min_w(8))
       .child(area)
       .child(div().w(EARLIER_PCT).ml(6).flex_none().text_right().text_color(t.dim).font_family(MONO).child(`${Math.round(last.peak)}%`));
+  }
+
+  // The earlier week or month under the pointer in words, "" with none. A week names its agent
+  // when there are two rows of weeks.
+  earlierWords(rows) {
+    const hw = this.hoverWeek;
+    if (!hw) return "";
+    const peak = hw.peak >= 100 ? "ran dry" : `${Math.round(hw.peak)}%`;
+    if (hw.agent === "copilot") return `${monthOf(hw.resets)}: ${peak}`;
+    const who = rows > 1 ? `${AGENTS[hw.agent]}, ` : "";
+    return `${who}${weekSpan(hw.resets, hw.ended)}: ${peak}${hw.ended ? `, reset ${early(hw.resets - hw.ended)} early` : ""}`;
   }
 
   dayWords(y, i) {
