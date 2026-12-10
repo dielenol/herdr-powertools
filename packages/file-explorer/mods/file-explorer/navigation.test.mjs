@@ -9,6 +9,7 @@ test("a file row requests a preview on one click and a permanent tab on double-c
   const requests = [], timers = [];
   let focusedPane = "pane";
   const host = {
+    shared: () => null,
     focused: () => ({ tab: "tab", pane: focusedPane }),
     panes: () => [{ pane: "pane", tab: "tab", mod: "file-editor" }, { pane: "shell", tab: "tab", mod: null }],
     setShared: (key, request) => requests.push([key, request.temporary, request.keep === true]),
@@ -51,6 +52,111 @@ test("a file row requests a preview on one click and a permanent tab on double-c
   held = false;
   timers.forEach(f => f(cx));
   assert.equal(held, false);
+});
+
+test("only a plain double-click on a matching local file uses its default app", async () => {
+  let extensions = [".pdf", ".tar.gz"];
+  let tab = "one";
+  const host = {
+    shared(key) { assert.equal(key, "file-explorer.externalExtensions"); return extensions; },
+    Date: { now: () => 2000 }, window: () => ({ platform: "macos", active: true }), focused: () => ({ tab }),
+    exec: async () => ({ code: 0, stdout: "800\n" }),
+  };
+  const panel = view(source("main"), { ...host, ops: paneOps(host) });
+  const opened = [], external = [], folded = [];
+  const jobs = [], sleeps = [];
+  const cx = {
+    notify() {}, stop_propagation() {}, spawn(fn) { jobs.push(fn(cx)); },
+    sleep(ms) { assert.equal(ms, 800); return new Promise(resolve => sleeps.push(resolve)); },
+  };
+  const finishTimers = async () => {
+    await new Promise(resolve => setImmediate(resolve));
+    for (const resolve of sleeps.splice(0)) resolve();
+    await Promise.all(jobs.splice(0));
+  };
+  Object.assign(panel, {
+    root: "/project", handle: { is_focused: () => true, focus() {} }, scroll: { scroll_to_item() {} },
+    context: {}, current: context => context === panel.context,
+    entry: () => ({ dir: false }), tree: ["docs/My File.PDF"], cursor: "docs/My File.PDF",
+    open: (...args) => opened.push(args), act: r => external.push({ ...r }), toggle: path => folded.push(path),
+  });
+  const click = (count, path = panel.cursor, alt = false, drag = {}) => {
+    panel.drag = { path, ...drag };
+    panel.release(cx, path, count, alt);
+  };
+  const press = () => panel.press({ position: { x: 10, y: 10 }, modifiers: {} }, panel.cursor, { name: "My File.PDF" }, cx);
+  press(); click(1);
+  assert.deepEqual(opened, []);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(sleeps.length, 1);
+  press();
+  await finishTimers(); // The second button is still down when the interval expires.
+  click(2); click(3);
+  assert.deepEqual(opened, []);
+  assert.deepEqual(external, [{ op: "open", app: "default", dir: false, path: "/project/docs/My File.PDF" }]);
+  press(); click(1);
+  await finishTimers();
+  assert.deepEqual(opened, [[panel.cursor, true, false, cx]]);
+  assert.equal(external.length, 1);
+  press(); click(1);
+  panel.panelPress({ position: { x: 10, y: 1 } }, cx); // Header or padding, no row handler.
+  await finishTimers();
+  assert.equal(opened.length, 1);
+  press(); click(1); tab = "two";
+  await finishTimers();
+  assert.equal(opened.length, 1);
+  click(2, "bundle.TAR.GZ");
+  assert.equal(external[1].path, "/project/bundle.TAR.GZ");
+  panel.treeKey({ key: "enter" }, cx);
+  click(2, panel.cursor, true);
+  click(2, "src/main.js"); click(2, "file.pdf.bak"); click(2, "docs/.pdf");
+  click(2, "folder.pdf", false, { dir: true });
+  click(2, panel.cursor, false, { moving: true });
+  click(2, panel.cursor, false, { select: true });
+  panel.on = "remote"; click(2);
+  panel.on = null; extensions = []; click(2);
+  assert.deepEqual(folded, ["folder.pdf"]);
+  assert.deepEqual(opened.slice(1), [[panel.cursor], [panel.cursor, false, true], ["src/main.js"],
+    ["file.pdf.bak"], ["docs/.pdf"], [panel.cursor], [panel.cursor]]);
+  assert.equal(external.length, 2);
+});
+
+test("the preview waits for Herdr's Linux interval or the Windows mouse setting", async () => {
+  const commands = [];
+  let result = { code: 0, stdout: "1500\r\n" };
+  const { doubleClickMs } = functionsFrom(source("main"), { View: class {}, exec: async cmd => {
+    commands.push(cmd);
+    return result;
+  } }, ["doubleClickMs"]);
+  assert.equal(await doubleClickMs("linux"), 400);
+  assert.deepEqual(commands, []);
+  assert.equal(await doubleClickMs("windows"), 1500);
+  assert.deepEqual(commands, ["powershell.exe"]);
+  result = { code: 1, stdout: "" };
+  assert.equal(await doubleClickMs("windows"), 1000);
+});
+
+test("the local WSL default-app action gives the desktop a Windows path", async () => {
+  const file = "/mnt/c/My Files/it's a drawing.png", hostPath = "C:\\My Files\\it's a drawing.png";
+  const opened = [];
+  let code = 0, launchError;
+  const { perform } = functionsFrom(source("ops"), {
+    window: () => ({ platform: "windows" }), settings: () => ({ wsl: true }),
+    exec: async (cmd, args) => {
+      assert.equal(cmd, "wslpath");
+      assert.deepEqual(Array.from(args), ["-w", file]);
+      if (launchError) throw launchError;
+      return { code, stdout: hostPath + "\n", stderr: "" };
+    },
+    external: { open: (_id, target) => opened.push(target.path) },
+  }, ["perform"]);
+  const request = { op: "open", app: "default", path: file, dir: false };
+  await perform(request);
+  code = 1;
+  assert.deepEqual({ ...await perform(request) }, { title: "Couldn't open it", error: "Could not resolve the Windows path" });
+  launchError = new Error("Cannot start wslpath");
+  assert.deepEqual({ ...await perform(request) }, { title: "Couldn't open it", error: launchError.message });
+  assert.deepEqual(opened, [hostPath]);
 });
 
 // A panel on /project/src, a folder of the checkout /project, with a checkout of its own in
