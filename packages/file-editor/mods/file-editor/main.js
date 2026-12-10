@@ -637,8 +637,8 @@ export default class FileEditor extends View {
         if (kind === "pdf" && old && result.page !== old.page && d.mediaView?.mode === "custom") {
           d.mediaView.alignTop = true;
           if (this.mediaDrag?.doc === d) this.mediaDrag = null;
+          if (this.shown(d) && d.side.mediaSize) constrainMedia(d);
         }
-        if (result !== old && this.shown(d)) constrainMedia(d);
         if (old?.dir && old.dir !== result.dir) await previews.discard(old.dir);
         else if (old?.file && old.file !== result.file) await previews.removePage(old.file);
       } catch (e) {
@@ -1467,7 +1467,6 @@ export default class FileEditor extends View {
     const side = o.side;
     if (this.doc(side) !== o) this.finishCsv(this.doc(side), cx);
     side.active = o.id;
-    if (o.mediaView?.alignTop) constrainMedia(o);
     this.enter(side);
     this.found(side);
     if (focus) this.focus();
@@ -1948,9 +1947,12 @@ export default class FileEditor extends View {
     // Several events can arrive before the next draw. Take the scale and pan at each event.
     const zoomBy = (e, cx, delta, zoom) => {
       const at = mediaLayout(d);
-      d.mediaView = mediaZoom.zoomAt(at, at.scale * Math.exp(delta), point(e, zoom));
-      if (this.mediaDrag?.doc === d) this.mediaDrag = null;
+      const next = mediaZoom.zoomAt(at, at.scale * Math.exp(delta), point(e, zoom));
       cx.stop_propagation();
+      if (next.mode === at.mode && (next.mode === "fit"
+        || (next.scale === at.scale && next.panX === at.panX && next.panY === at.panY))) return;
+      d.mediaView = next;
+      if (this.mediaDrag?.doc === d) this.mediaDrag = null;
       cx.notify();
     };
     return frame.relative().overflow_hidden()
@@ -1970,8 +1972,9 @@ export default class FileEditor extends View {
         }
         const at = mediaLayout(d);
         if (!at.canPan) return;
-        if (e.modifiers?.shift && dx === 0) { dx = dy; dy = 0; }
         cx.stop_propagation();
+        if (this.mediaDrag?.doc === d) return;
+        if (e.modifiers?.shift && dx === 0) { dx = dy; dy = 0; }
         if (this.panMedia(d, at, at.panX + dx, at.panY + dy)) cx.notify();
       })
       .on_mouse_down("left", (e, cx) => {
@@ -2008,13 +2011,12 @@ export default class FileEditor extends View {
       .on_size_change((size, cx) => {
         const zoom = settings().zoom || 1, width = size.width / zoom, height = size.height / zoom;
         const old = d.side.mediaSize;
-        if (old && Math.abs(old.width - width) < 0.5 && Math.abs(old.height - height) < 0.5) return;
-        d.side.mediaSize = { width, height };
-        constrainMedia(d);
+        const resized = !old || Math.abs(old.width - width) >= 0.5 || Math.abs(old.height - height) >= 0.5;
+        if (!resized && !d.mediaView?.alignTop) return;
+        if (resized) d.side.mediaSize = { width, height };
+        if (d.mediaView?.alignTop) constrainMedia(d);
         cx.notify();
       });
-    // Closing a neighboring tab can reveal a page without calling show().
-    if (d.mediaView?.alignTop) constrainMedia(d);
     const current = isHtml ? null : mediaLayout(d);
     let body;
     if (isHtml) {

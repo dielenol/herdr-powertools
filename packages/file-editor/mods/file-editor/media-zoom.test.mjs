@@ -8,6 +8,8 @@ const { dimensions, layout, zoomAt, stepScale, doubleClick, labels } = mediaZoom
 const diagram = { width: 4800, height: 1200, displayWidth: 2400, displayHeight: 600 };
 const page = { width: 1391, height: 1800, page: 1, pages: 3 };
 const split = { width: 360, height: 600 };
+const appZoom = 2;
+const windowSize = (width, height) => ({ width: width * appZoom, height: height * appZoom });
 const actual = { mode: "custom", scale: 1, panX: 0, panY: 0 };
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-8, `${a} should be ${b}`);
 
@@ -29,10 +31,13 @@ test("a narrow split fits the available diagram pixels and the rendered PDF page
   assert.equal(labels(layout(dimensions("pdf", page), split, { ...actual, scale: 2 })).tip,
     "200% of rendered page (1391 × 1800 px) · click to fit · magnified beyond rendered pixels");
   for (const width of [100000, 4000000]) {
-    const ultraWide = layout(dimensions("svg", { width, height: 20 }), split);
-    assert.equal(labels(ultraWide).pct, "1%");
+    const size = dimensions("svg", { width, height: 20 });
+    const ultraWide = layout(size, split);
+    assert.equal(labels(ultraWide).pct, "<1%");
+    assert.equal(labels(layout(size, split, { ...actual, scale: 0.0099 })).pct, "<1%");
+    assert.equal(labels(layout(size, split, { ...actual, scale: 0.01 })).pct, "1%");
     near(ultraWide.minScale, ultraWide.fit);
-    near(zoomAt(ultraWide, ultraWide.fit / 2).scale, ultraWide.fit);
+    assert.deepEqual(zoomAt(ultraWide, ultraWide.fit / 2), { mode: "fit" });
     near(zoomAt(ultraWide, ultraWide.fit * 1.1).scale, ultraWide.fit * 1.1);
   }
 });
@@ -160,7 +165,7 @@ function editorView(host = {}) {
     mediaZoom, edit, div: element, h_flex: element, v_flex: element, image: element,
     Editor: { new: element }, Input: { new: element }, TextView: { markdown: element },
     InputState: state, ScrollHandle: state, fieldKeys: { watch() {} }, shared: () => null, panes: () => [],
-    keys: () => [], app: () => null, theme: () => ({ selected: "selected" }), settings: () => ({ zoom: 2 }),
+    keys: () => [], app: () => null, theme: () => ({ selected: "selected" }), settings: () => ({ zoom: appZoom }),
     localStorage: { setItem: (_k, v) => { stored = JSON.parse(v); } },
     previews: { binary: kind => kind === "image" || kind === "pdf", discard() {} }, ...host,
   });
@@ -195,6 +200,27 @@ const press = count => ({ ...pointer, click_count: count });
 const moved = (x, y) => ({ position: { x, y }, pressed_button: "left" });
 const texts = node => typeof node === "string" ? [node] : node.items.flatMap(texts);
 
+test("zooming out at minimum Fit leaves the next double-click free to enlarge the image", () => {
+  const { open, draw, fire, nodes } = editorView();
+  const d = open("image", diagram);
+  draw();
+  fire(frame, "on_size_change", windowSize(96, 600));
+  for (const [handler, event] of [
+    ["on_pinch", { touch_phase: "moved", delta: -0.3 }],
+    ["on_scroll_wheel", { modifiers: { platform: true }, delta_lines: { y: -1 } }],
+    ["on_scroll_wheel", { modifiers: { control: true }, delta: { y: -40 } }],
+  ]) {
+    draw();
+    assert.equal(nodes.get("fe-zoom-fit-1").props.bg, "selected");
+    const before = d.mediaView;
+    assert.deepEqual(fire(frame, handler, { ...pointer, ...event }), { stopped: 1, draws: 0 });
+    assert.equal(d.mediaView, before);
+    fire(frame, "press-left", press(2));
+    assert.equal(d.mediaView.scale, 1);
+    fire(frame, "press-left", press(2));
+  }
+});
+
 test("pinch and modified wheels zoom about the same logical point, including consecutive events before a draw", () => {
   const { editor, open, draw, fire, nodes, cx } = editorView();
   const d = open("pdf", page);
@@ -220,6 +246,19 @@ test("pinch and modified wheels zoom about the same logical point, including con
   near((320 - box.top) / d.mediaView.scale, spot.y);
   near(box.w, page.width * d.mediaView.scale);
   near(box.h, page.height * d.mediaView.scale);
+});
+
+test("a pinch at maximum zoom keeps the active drag", () => {
+  const { editor, open, draw, fire } = editorView();
+  const d = open("image", diagram);
+  const before = d.mediaView = { ...actual, scale: 4, panX: 80 };
+  draw();
+  fire(frame, "press-left", press(1));
+  assert.deepEqual(fire(frame, "on_pinch", { ...pointer, touch_phase: "moved", delta: 0.3 }), { stopped: 1, draws: 0 });
+  assert.equal(d.mediaView, before);
+  assert.equal(editor.mediaDrag.doc, d);
+  fire(root, "on_window_mouse_move", moved(840, 900));
+  near(d.mediaView.panX, 100);
 });
 
 test("a double-click takes focus, wheel and window drag pan a zoomed preview, and Fit recenters it", () => {
@@ -249,6 +288,12 @@ test("a double-click takes focus, wheel and window drag pan a zoomed preview, an
   fire(root, "on_window_mouse_move", moved(780, 930));
   near(d.mediaView.panX, beforeDrag.panX - 10);
   near(d.mediaView.panY, beforeDrag.panY + 15);
+  assert.deepEqual(fire(frame, "on_scroll_wheel", { delta: { x: 40, y: -20 } }), { stopped: 1, draws: 0 });
+  near(d.mediaView.panX, beforeDrag.panX - 10);
+  near(d.mediaView.panY, beforeDrag.panY + 15);
+  fire(root, "on_window_mouse_move", moved(790, 940));
+  near(d.mediaView.panX, beforeDrag.panX - 5);
+  near(d.mediaView.panY, beforeDrag.panY + 20);
   editor.command("escape", cx);
   assert.equal(editor.mediaDrag, null);
   assert.deepEqual({ ...d.mediaView }, beforeDrag);
@@ -350,26 +395,81 @@ test("PDF page navigation keeps the old view until the next page arrives, then o
   assert.equal(d.mediaView.mode, "fit");
 });
 
-for (const closeOther of [false, true]) test(`a background PDF page keeps its column when ${closeOther ? "the other tab closes" : "selected again"}`, async () => {
+test("a foreground PDF without a frame measurement waits to commit its top edge", async () => {
   const previews = { binary: kind => kind === "pdf", stamp: async () => ({ key: "revision", size: 2048 }),
-    fileSize: () => "2 KiB", discard() {}, readMedia: async () => ({ ...page, page: 2, width: 400 }) };
-  const { editor, cx, open, draw, fire, settle } = editorView({ previews });
+    fileSize: () => "2 KiB", readMedia: async () => ({ ...page, page: 2 }) };
+  const { open, draw, fire, nodes, settle } = editorView({ previews });
   const d = open("pdf", page);
+  d.side.mediaSize = null;
   draw();
   fire("fe-zoom-actual-1", "on_click");
-  fire(frame, "on_scroll_wheel", { delta: { x: -400, y: -500 } });
-  assert.equal(d.mediaView.panX, -200);
   fire("fe-next-page-1", "on_click");
-  open("text", null);
   await settle();
-  assert.equal(d.mediaView.alignTop, true);
-  if (closeOther) editor.command("close", cx);
-  else editor.show(d, cx);
   draw();
-  assert.deepEqual({ ...d.mediaView }, { ...actual, panX: -20, panY: 600 });
-  fire(frame, "on_size_change", { width: 720, height: 600 });
-  assert.equal(d.mediaView.panY, 600);
+  assert.equal(d.mediaView.alignTop, true);
+  fire(frame, "on_size_change", windowSize(360, 300));
+  assert.deepEqual({ ...d.mediaView }, { ...actual, panY: 750 });
+  draw();
+  near(nodes.get(frame).items[0].props.top, 0);
+});
+
+for (const [reveal, height] of [["select", 300], ["close neighbor", 300], ["select", 600]]) {
+  test(`a background PDF page aligns to its measured ${height} px frame on return (${reveal})`, async () => {
+    const nextPage = { ...page, page: 2, width: 400 };
+    const previews = { binary: kind => kind === "pdf", stamp: async () => ({ key: "revision", size: 2048 }),
+      fileSize: () => "2 KiB", discard() {}, readMedia: async () => nextPage };
+    const { editor, cx, open, draw, fire, nodes, settle } = editorView({ previews });
+    const d = open("pdf", page);
+    draw();
+    fire("fe-zoom-actual-1", "on_click");
+    fire(frame, "on_scroll_wheel", { delta: { x: -400, y: -500 } });
+    assert.equal(d.mediaView.panX, -200);
+    fire("fe-next-page-1", "on_click");
+    open("text", null);
+    draw();
+    assert.equal(nodes.has(frame), false);
+    fire(root, "on_size_change", windowSize(360, height));
+    await settle();
+    assert.equal(d.media.page, 2);
+    assert.equal(d.mediaView.alignTop, true);
+    // A tab switch checks the file again. That read may finish before the frame reports its size.
+    delete editor.look;
+    if (reveal === "select") editor.show(d, cx);
+    else editor.command("close", cx);
+    draw();
+    await settle();
+    assert.equal(d.mediaView.alignTop, true);
+    assert.deepEqual(fire(frame, "on_size_change", windowSize(360, height)), { stopped: 0, draws: 1 });
+    assert.deepEqual({ ...d.mediaView }, { ...actual, panX: -20, panY: (page.height - height) / 2 });
+    draw();
+    near(nodes.get(frame).items[0].props.top, 0);
+    assert.deepEqual(fire(frame, "on_size_change", windowSize(360, height)), { stopped: 0, draws: 0 });
+  });
+}
+
+test("a custom 5% zoom returns after the wider frame clamps the drawing to 10% and reloads the page", async () => {
+  const widePage = { ...page, width: 2400, height: 600 };
+  const previews = { binary: kind => kind === "pdf", stamp: async () => ({ key: "revision", size: 2048 }),
+    fileSize: () => "2 KiB", readMedia: async () => ({ ...widePage }) };
+  const { editor, cx, open, draw, fire, nodes, settle } = editorView({ previews });
+  const d = open("pdf", widePage);
+  draw();
+  fire(frame, "on_size_change", windowSize(96, 600));
+  // Two small pinches take Fit (3%) to 4%, then 5%.
+  for (const factor of [4 / 3, 5 / 4]) fire(frame, "on_pinch", { touch_phase: "moved", delta: Math.log(factor) });
+  draw();
+  assert.equal(nodes.get("fe-zoom-percent-1").items[0], "5%");
+  fire(frame, "on_size_change", windowSize(360, 600));
+  editor.command("refresh-preview", cx);
   await settle();
+  assert.notEqual(d.media, widePage);
+  draw();
+  assert.equal(nodes.get("fe-zoom-percent-1").items[0], "10%");
+  near(nodes.get(frame).items[0].props.w, 240);
+  fire(frame, "on_size_change", windowSize(96, 600));
+  draw();
+  assert.equal(nodes.get("fe-zoom-percent-1").items[0], "5%");
+  near(nodes.get(frame).items[0].props.w, 120);
 });
 
 test("pan stays within a resized side, follows its file across tabs and is released on close", () => {
@@ -380,9 +480,13 @@ test("pan stays within a resized side, follows its file across tabs and is relea
   fire(frame, "on_scroll_wheel", { delta: { x: 1e5, y: 0 } });
   assert.equal(d.mediaView.panX, 1020);
   assert.deepEqual(fire(frame, "on_size_change", { width: 720.6, height: 1200.8 }), { stopped: 0, draws: 0 });
-  fire(frame, "on_size_change", { width: 2000, height: 800 });
-  assert.equal(d.mediaView.panX, 700);
+  fire(frame, "on_size_change", windowSize(2600, 600));
   draw();
+  near(nodes.get(frame).items[0].props.left, 100);
+  fire(frame, "on_size_change", windowSize(360, 600));
+  draw();
+  assert.equal(d.mediaView.panX, 1020);
+  near(nodes.get(frame).items[0].props.left, 0);
   assert.ok(texts(nodes.get("fe-status-1")).includes("4800 × 1200 px"));
   assert.ok(texts(nodes.get("fe-status-1")).includes("Preview 2400 × 600 px"));
   assert.match(nodes.get("fe-stat-1-1").props.tooltip, /2400 px/);
@@ -394,7 +498,7 @@ test("pan stays within a resized side, follows its file across tabs and is relea
   editor.show(d, cx);
   draw();
   assert.equal(nodes.get("fe-zoom-actual-1").props.bg, "selected");
-  assert.equal(d.mediaView.panX, 700);
+  assert.equal(d.mediaView.panX, 1020);
   assert.equal(stored().open.some(file => "mediaView" in file), false);
   fire(frame, "press-left", press(1));
   editor.command("close", cx);

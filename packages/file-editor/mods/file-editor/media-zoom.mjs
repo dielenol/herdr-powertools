@@ -35,7 +35,9 @@ export function layout(size, viewport, view = {}) {
 }
 
 export function zoomAt(current, target, point) {
-  const scale = clamp(target, current.minScale, current.maxScale), ratio = scale / current.scale;
+  const scale = clamp(target, current.minScale, current.maxScale);
+  if (current.mode === "fit" && scale === current.scale) return { mode: "fit" };
+  const ratio = scale / current.scale;
   // The same spot in the picture stays under the pointer until an edge reaches the frame.
   const rx = point ? point.x - current.vw / 2 : 0, ry = point ? point.y - current.vh / 2 : 0;
   const maxX = panLimit(current.size.width * scale, current.vw);
@@ -63,7 +65,8 @@ export function doubleClick(current, point) {
 
 export function labels(current) {
   const { size, scale, fit, vw } = current, { width, height, basis } = size;
-  const pct = Math.max(1, Math.round(100 * (basis === "fit" ? scale / fit : scale))) + "%";
+  const percent = 100 * (basis === "fit" ? scale / fit : scale);
+  const pct = percent < 1 ? "<1%" : `${Math.round(percent)}%`;
   const pixels = `${width} × ${height}`;
   const detail = basis === "fit" ? "fit (SVG has no declared dimensions)"
     : basis === "svg" ? `SVG (${pixels} ${size.viewBox ? "viewBox" : "px"})`
