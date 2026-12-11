@@ -455,18 +455,22 @@ async function queryOpenCode(file) {
   const DatabaseSync = !mode && await nativeSqlite();
   const real = fs.realpathSync(file);
   const read = target => readSqliteTarget(target, DatabaseSync, mode);
-  const before = fs.statSync(real);
-  const target = sqliteTarget(real);
-  if (target === real) return read(real);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const before = fs.statSync(real);
+    const target = sqliteTarget(real);
+    if (target === real) return read(real);
 
-  let rows, error;
-  try { rows = read(target); } catch (e) { error = e; }
-  // A writer can commit while an immutable reader is ignoring the WAL, then checkpoint
-  // and remove the sidecars before the read finishes. Discard that read in either case.
-  const after = fs.statSync(real);
-  if (hasWalSidecars(real) || before.mtimeMs !== after.mtimeMs || before.size !== after.size) return read(sqliteTarget(real));
-  if (error) throw error;
-  return rows;
+    let rows, error;
+    try { rows = read(target); } catch (e) { error = e; }
+    // A writer can commit while an immutable reader is ignoring the WAL, then checkpoint
+    // and remove the sidecars before the read finishes. Discard that read in either case.
+    const after = fs.statSync(real);
+    if (!hasWalSidecars(real) && before.mtimeMs === after.mtimeMs && before.size === after.size) {
+      if (error) throw error;
+      return rows;
+    }
+  }
+  throw new Error('OpenCode database changed while reading');
 }
 
 function readSqliteTarget(target, DatabaseSync, mode) {

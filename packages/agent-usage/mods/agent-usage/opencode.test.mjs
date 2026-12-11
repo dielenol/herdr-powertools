@@ -421,36 +421,51 @@ for (const mode of ['', 'cli']) {
   });
 }
 
-for (const change of ['live WAL', 'live WAL after a read error', 'checkpointed WAL', 'no change after a read error']) {
+for (const change of ['live WAL', 'live WAL after a read error', 'checkpointed WAL', 'repeated checkpoints', 'no change after a read error']) {
   fixture('an immutable OpenCode read with ' + change, t => {
     const home = homeOf(t), file = dbFile(home), hook = path.join(home, 'concurrent-writer.cjs');
     database(file, 'PRAGMA journal_mode=WAL;' + v2, db => { session(db, 'root'); message(db, 'root', 'one'); });
-    fs.utimesSync(file, new Date(now), new Date(now)); // a checkpoint must change the observed mtime
+    fs.utimesSync(file, new Date(now), new Date(now));
     assert.deepEqual(fs.readdirSync(path.dirname(file)), ['opencode.db']);
     put(hook, `const sqlite = require('node:sqlite'), Original = sqlite.DatabaseSync;
       const fs = require('node:fs'), path = require('node:path');
-      let writer;
+      const change = process.env.WRITER_STATE;
+      let count = 0;
       sqlite.DatabaseSync = class extends Original {
         constructor(target, options) {
           fs.appendFileSync(path.join(__dirname, 'reads'), JSON.stringify(target) + '\\n');
-          if (process.env.WRITER_STATE === 'no change after a read error') throw new Error('unchanged database read error');
-          if (!writer) {
-            writer = new Original(require('node:url').fileURLToPath(target));
-            writer.exec("UPDATE session_message SET data = json_set(data, '$.tokens.input', 42)");
-            if (process.env.WRITER_STATE === 'checkpointed WAL') writer.close();
-            else process.on('exit', () => writer.close());
-            if (process.env.WRITER_STATE === 'live WAL after a read error') throw new Error('interrupted read');
+          if (change === 'no change after a read error') throw new Error('unchanged database read error');
+          if (count === 0 || change === 'repeated checkpoints') {
+            count++;
+            const file = require('node:url').fileURLToPath(target);
+            const writer = new Original(file);
+            writer.prepare("UPDATE session_message SET data = json_set(data, '$.tokens.input', ?)").run(41 + count);
+            if (change === 'checkpointed WAL' || change === 'repeated checkpoints') {
+              writer.close();
+              const stamp = new Date(Number(process.env.FIXTURE_NOW) + count * 60_000);
+              fs.utimesSync(file, stamp, stamp);
+            } else process.on('exit', () => writer.close());
+            if (change === 'live WAL after a read error') throw new Error('interrupted read');
           }
           super(target, options);
         }
       };
       require('node:module').syncBuiltinESMExports();`);
-    const doc = run(home, { nodeArgs: ['--no-warnings', '--require', hook], env: { WRITER_STATE: change } });
+    const doc = run(home, { nodeArgs: ['--no-warnings', '--require', hook], env: { WRITER_STATE: change, FIXTURE_NOW: String(now) } });
     const real = fs.realpathSync(file), uri = pathToFileURL(real).href + '?mode=ro&immutable=1';
     const reads = fs.readFileSync(path.join(home, 'reads'), 'utf8').trimEnd().split('\n').map(line => JSON.parse(line));
     if (change === 'no change after a read error') {
       assert.deepEqual(reads, [uri]);
       assert.equal(srcOf(doc).error, 'unchanged database read error');
+      return;
+    }
+    if (change === 'repeated checkpoints') {
+      assert.deepEqual(reads, [uri, uri]);
+      assert.match(srcOf(doc).error, /changed while reading/i);
+      assert.deepEqual(doc.rows, []);
+      assert.deepEqual(doc.sessions, []);
+      assert.deepEqual(doc.top, []);
+      assert.deepEqual(fs.readdirSync(path.dirname(file)), ['opencode.db']);
       return;
     }
     // The first read already sees the checkpoint. Its changed mtime forces a second immutable read without sidecars.
