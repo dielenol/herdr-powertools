@@ -281,18 +281,35 @@ test("pinch and modified wheels zoom about the same logical point, including con
   near(box.h, page.height * d.mediaView.scale);
 });
 
-test("a pinch at maximum zoom keeps the active drag", () => {
-  const { editor, open, draw, fire } = editorView();
-  const d = open("image", diagram);
-  const before = d.mediaView = { ...actual, scale: 4, panX: 80 };
-  draw();
-  fire(frame, "press-left", press(1));
-  assert.deepEqual(fire(frame, "on_pinch", { ...pointer, touch_phase: "moved", delta: 0.3 }), { stopped: 1, draws: 0 });
-  assert.equal(d.mediaView, before);
-  assert.equal(editor.mediaDrag.doc, d);
-  fire(root, "on_window_mouse_move", moved(840, 900));
-  near(d.mediaView.panX, 100);
-});
+for (const [action, scale, zoom] of [
+  ["a pinch at maximum zoom", 4, ({ fire }) => {
+    assert.deepEqual(fire(frame, "on_pinch", { ...pointer, touch_phase: "moved", delta: 0.3 }), { stopped: 1, draws: 0 });
+  }],
+  ["the + key at maximum zoom", 4, ({ fire }) => {
+    assert.equal(fire(root, "on_key_down", { key: "+" }).stopped, 1);
+  }],
+  ["selecting 1:1 again", 1, ({ editor, cx }) => editor.command("zoom-actual", cx)],
+]) {
+  test(`${action} keeps the drag active until Escape restores its starting pan`, () => {
+    const view = editorView();
+    const { editor, cx, open, draw, fire } = view;
+    const d = open("image", diagram);
+    const start = { ...actual, scale, panX: 80 };
+    d.mediaView = start;
+    draw();
+    fire(frame, "press-left", press(1));
+    fire(root, "on_window_mouse_move", moved(840, 900));
+    near(d.mediaView.panX, 100);
+    const beforeZoom = d.mediaView;
+    zoom(view);
+    assert.equal(d.mediaView, beforeZoom);
+    fire(root, "on_window_mouse_move", moved(880, 900));
+    near(d.mediaView.panX, 120);
+    editor.command("escape", cx);
+    assert.equal(editor.mediaDrag, null);
+    assert.deepEqual({ ...d.mediaView }, start);
+  });
+}
 
 test("a double-click takes focus, wheel and window drag pan a zoomed preview, and Fit recenters it", () => {
   const { open, draw, fire, nodes, focuses, editor, cx } = editorView();

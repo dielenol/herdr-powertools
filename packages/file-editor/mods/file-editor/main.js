@@ -98,6 +98,8 @@ const csvWidth = width => Math.max(CSV_MIN_WIDTH, Math.min(CSV_MAX_WIDTH, width)
 const zoomable = d => d?.media && !d.mediaError && (d.kind === "image" || d.kind === "pdf" || (d.kind === "svg" && d.preview));
 const mediaViewport = d => d.side.mediaSize ?? { width: 360, height: 360 };
 const mediaLayout = d => mediaZoom.layout(mediaZoom.dimensions(d.kind, d.media), mediaViewport(d), d.mediaView);
+const sameMediaView = (a, b) => a.mode === b.mode && (a.mode === "fit"
+  || (a.scale === b.scale && a.panX === b.panX && a.panY === b.panY));
 function constrainMedia(d) {
   if (d.mediaView?.mode !== "custom" || !zoomable(d)) return;
   const { scale, panX, panY } = mediaLayout(d);
@@ -1893,11 +1895,15 @@ export default class FileEditor extends View {
     const current = mediaLayout(d);
     if (name === "zoom-actual" && !current.size.hasIntrinsicSize) return;
     if (name === "zoom-out" && current.scale <= current.minScale) return;
-    if (this.mediaDrag?.doc === d) this.mediaDrag = null;
-    if (name === "zoom-fit") d.mediaView = { mode: "fit" };
+    if (name === "zoom-in" && current.scale >= current.maxScale) return;
+    let next;
+    if (name === "zoom-fit") next = { mode: "fit" };
     else if (name === "zoom-actual") {
-      d.mediaView = current.mode === "fit" ? { mode: "custom", scale: 1, panX: 0, panY: 0 } : mediaZoom.zoomAt(current, 1);
-    } else d.mediaView = mediaZoom.zoomAt(current, mediaZoom.stepScale(current, name === "zoom-in" ? 1 : -1));
+      next = current.mode === "fit" ? { mode: "custom", scale: 1, panX: 0, panY: 0 } : mediaZoom.zoomAt(current, 1);
+    } else next = mediaZoom.zoomAt(current, mediaZoom.stepScale(current, name === "zoom-in" ? 1 : -1));
+    if (!d.mediaView?.alignTop && sameMediaView(next, current)) return;
+    if (this.mediaDrag?.doc === d) this.mediaDrag = null;
+    d.mediaView = next;
   }
 
   previewKey(e, cx) {
@@ -1951,8 +1957,7 @@ export default class FileEditor extends View {
       const at = mediaLayout(d);
       const next = mediaZoom.zoomAt(at, at.scale * Math.exp(delta), point(e, zoom));
       cx.stop_propagation();
-      if (next.mode === at.mode && (next.mode === "fit"
-        || (next.scale === at.scale && next.panX === at.panX && next.panY === at.panY))) return;
+      if (sameMediaView(next, at)) return;
       d.mediaView = next;
       if (this.mediaDrag?.doc === d) this.mediaDrag = null;
       cx.notify();
