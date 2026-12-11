@@ -15,11 +15,11 @@ const opts = { skip: hasSh ? false : "no sh here" };
 // and that sh splits an unquoted one at a newline and rewrites one that looks like a path, so every
 // argument is quoted here, and path rewriting is off.
 const win = process.platform === "win32";
-const env = win ? { ...process.env, MSYS_NO_PATHCONV: "1", MSYS2_ARG_CONV_EXCL: "*" } : process.env;
 const quote = (a) => `"${a.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, "$1$1")}"`;
 
 function machine() {
   const home = mkdtempSync(join(tmpdir(), "remote-run-"));
+  const env = { ...process.env, HOME: home, ...(win && { USERPROFILE: home, MSYS_NO_PATHCONV: "1", MSYS2_ARG_CONV_EXCL: "*" }) };
   const calls = [];
   const exec = async (cmd, args) => {
     calls.push(args[1].split("\n")[0]);
@@ -32,6 +32,22 @@ function machine() {
 // A script that prints its arguments and TZ, with letters outside ASCII so bytes and characters differ.
 const script = (tag = "") => `// ${tag} é ü 😀 ${"x".repeat(300)}\nconsole.log(JSON.stringify({ args: process.argv.slice(2), tz: process.env.TZ ?? null }));\n`;
 const files = (m) => (existsSync(join(m.home, REMOTE_DIR)) ? readdirSync(join(m.home, REMOTE_DIR)).sort() : []);
+
+test("the real collector runs from the remote copy even beyond the inline argument limit", opts, async () => {
+  const m = machine();
+  try {
+    const source = readFileSync(new URL("./collect.mjs", import.meta.url), "utf8");
+    const samples = [source];
+    if (source.length <= 128 * 1024) samples.push(source + "\n//" + " ".repeat(128 * 1024 - source.length));
+    for (const text of samples) {
+      const r = await runRemote(m.exec, "box", text, ["--help"]);
+      assert.equal(r.code, 0, r.stderr);
+      assert.equal(r.stderr, "");
+      assert.match(r.stdout, /^usage: node collect\.mjs /);
+      assert.equal(readFileSync(join(m.home, remotePath(text)), "utf8"), text);
+    }
+  } finally { m.done(); }
+});
 
 test("the first run copies the script in pieces and runs it; the next one runs the copy", opts, async () => {
   const m = machine();
