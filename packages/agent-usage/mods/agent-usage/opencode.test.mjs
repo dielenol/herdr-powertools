@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { functionsFrom, view } from '../../../../docs/tests/mod-view.mjs';
 
 // Only the tests that create a fixture connection require a read-only-capable node:sqlite.
@@ -421,6 +421,45 @@ for (const mode of ['', 'cli']) {
   });
 }
 
+for (const change of ['live WAL', 'live WAL after a read error', 'checkpointed WAL', 'no change after a read error']) {
+  fixture('an immutable OpenCode read with ' + change, t => {
+    const home = homeOf(t), file = dbFile(home), hook = path.join(home, 'concurrent-writer.cjs');
+    database(file, 'PRAGMA journal_mode=WAL;' + v2, db => { session(db, 'root'); message(db, 'root', 'one'); });
+    fs.utimesSync(file, new Date(now), new Date(now)); // a checkpoint must change the observed mtime
+    assert.deepEqual(fs.readdirSync(path.dirname(file)), ['opencode.db']);
+    put(hook, `const sqlite = require('node:sqlite'), Original = sqlite.DatabaseSync;
+      const fs = require('node:fs'), path = require('node:path');
+      let writer;
+      sqlite.DatabaseSync = class extends Original {
+        constructor(target, options) {
+          fs.appendFileSync(path.join(__dirname, 'reads'), JSON.stringify(target) + '\\n');
+          if (process.env.WRITER_STATE === 'no change after a read error') throw new Error('unchanged database read error');
+          if (!writer) {
+            writer = new Original(require('node:url').fileURLToPath(target));
+            writer.exec("UPDATE session_message SET data = json_set(data, '$.tokens.input', 42)");
+            if (process.env.WRITER_STATE === 'checkpointed WAL') writer.close();
+            else process.on('exit', () => writer.close());
+            if (process.env.WRITER_STATE === 'live WAL after a read error') throw new Error('interrupted read');
+          }
+          super(target, options);
+        }
+      };
+      require('node:module').syncBuiltinESMExports();`);
+    const doc = run(home, { nodeArgs: ['--no-warnings', '--require', hook], env: { WRITER_STATE: change } });
+    const real = fs.realpathSync(file), uri = pathToFileURL(real).href + '?mode=ro&immutable=1';
+    const reads = fs.readFileSync(path.join(home, 'reads'), 'utf8').trimEnd().split('\n').map(line => JSON.parse(line));
+    if (change === 'no change after a read error') {
+      assert.deepEqual(reads, [uri]);
+      assert.equal(srcOf(doc).error, 'unchanged database read error');
+      return;
+    }
+    // The first read already sees the checkpoint. Its changed mtime forces a second immutable read without sidecars.
+    assert.deepEqual(reads, [uri, change === 'checkpointed WAL' ? uri : real]);
+    assert.deepEqual(doc.rows.map(r => r.in), [42]);
+    if (change === 'checkpointed WAL') assert.deepEqual(fs.readdirSync(path.dirname(file)), ['opencode.db']);
+  });
+}
+
 function otherAgents(home) {
   const lines = (...rows) => rows.map(r => JSON.stringify({ timestamp: date(recent), ...r })).join('\n') + '\n';
   const cwd = '/work/code/quota';
@@ -601,10 +640,10 @@ fixture('OpenCode contributes to every usage breakdown while each quota and its 
 });
 
 fixture('a same-named OpenCode folder does not move a quota agent’s worktree to another project', t => {
-  const home = homeOf(t), wt = '/work/code/worktrees';
+  const home = homeOf(t), wt = path.join(home, 'worktrees');
   put(path.join(home, '.config', 'herdr-app', 'settings.json'), JSON.stringify({ worktrees: { directory: wt } }));
   otherAgents(home);
-  const cwd = wt + '/quota/branch';
+  const cwd = path.join(wt, 'quota', 'branch');
   put(path.join(home, '.claude', 'projects', 'branch', 'extra.jsonl'), JSON.stringify({ type: 'assistant', cwd,
     timestamp: date(recent), message: { id: 'extra', model: 'claude-sonnet', usage: { output_tokens: 4 } } }) + '\n');
   database(dbFile(home), v2, db => {

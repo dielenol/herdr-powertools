@@ -418,6 +418,10 @@ function openCodeFile(home, useEnv) {
   return path.resolve(root, 'opencode', file && file !== ':memory:' ? file : 'opencode.db');
 }
 
+function hasWalSidecars(file) {
+  return fs.existsSync(file + '-wal') || fs.existsSync(file + '-shm');
+}
+
 // SQLite normally opens a WAL and its shared-memory index even for a read-only connection.
 // A checkpointed and closed WAL database needs neither. A live WAL must be read with its locks.
 function sqliteTarget(file) {
@@ -425,7 +429,7 @@ function sqliteTarget(file) {
   const fd = fs.openSync(file, 'r');
   try { if (fs.readSync(fd, header, 0, header.length, 0) < header.length) return file; } finally { fs.closeSync(fd); }
   if (header.toString('latin1', 0, 16) === 'SQLite format 3\0' && (header[18] === 2 || header[19] === 2)
-      && !fs.existsSync(file + '-wal') && !fs.existsSync(file + '-shm')) {
+      && !hasWalSidecars(file)) {
     return pathToFileURL(path.resolve(file)).href + '?mode=ro&immutable=1';
   }
   return file;
@@ -449,7 +453,23 @@ async function queryOpenCode(file) {
   const mode = process.env.HERDR_USAGE_SQLITE;
   if (mode === 'none') throw new Error('SQLite unavailable');
   const DatabaseSync = !mode && await nativeSqlite();
-  const target = sqliteTarget(fs.realpathSync(file));
+  const real = fs.realpathSync(file);
+  const read = target => readSqliteTarget(target, DatabaseSync, mode);
+  const before = fs.statSync(real);
+  const target = sqliteTarget(real);
+  if (target === real) return read(real);
+
+  let rows, error;
+  try { rows = read(target); } catch (e) { error = e; }
+  // A writer can commit while an immutable reader is ignoring the WAL, then checkpoint
+  // and remove the sidecars before the read finishes. Discard that read in either case.
+  const after = fs.statSync(real);
+  if (hasWalSidecars(real) || before.mtimeMs !== after.mtimeMs || before.size !== after.size) return read(sqliteTarget(real));
+  if (error) throw error;
+  return rows;
+}
+
+function readSqliteTarget(target, DatabaseSync, mode) {
   if (DatabaseSync) {
     let db;
     try {
