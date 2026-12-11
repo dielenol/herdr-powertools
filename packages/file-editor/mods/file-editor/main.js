@@ -1895,7 +1895,9 @@ export default class FileEditor extends View {
     if (name === "zoom-out" && current.scale <= current.minScale) return;
     if (this.mediaDrag?.doc === d) this.mediaDrag = null;
     if (name === "zoom-fit") d.mediaView = { mode: "fit" };
-    else d.mediaView = mediaZoom.zoomAt(current, name === "zoom-actual" ? 1 : mediaZoom.stepScale(current, name === "zoom-in" ? 1 : -1));
+    else if (name === "zoom-actual") {
+      d.mediaView = current.mode === "fit" ? { mode: "custom", scale: 1, panX: 0, panY: 0 } : mediaZoom.zoomAt(current, 1);
+    } else d.mediaView = mediaZoom.zoomAt(current, mediaZoom.stepScale(current, name === "zoom-in" ? 1 : -1));
   }
 
   previewKey(e, cx) {

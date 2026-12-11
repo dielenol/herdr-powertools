@@ -200,6 +200,39 @@ const press = count => ({ ...pointer, click_count: count });
 const moved = (x, y) => ({ position: { x, y }, pressed_button: "left" });
 const texts = node => typeof node === "string" ? [node] : node.items.flatMap(texts);
 
+for (const [kind, media] of [["image", { width: 200, height: 100 }], ["svg", { width: 48, height: 48 }]]) {
+  test(`selecting 1:1 for a small ${kind} at 100% Fit keeps its size when the frame narrows`, () => {
+    const { open, draw, fire, nodes } = editorView();
+    const d = open(kind, media);
+    draw();
+    assert.equal(nodes.get("fe-zoom-percent-1").items[0], "100%");
+    assert.equal(nodes.get("fe-zoom-fit-1").props.bg, "selected");
+    assert.equal(nodes.get("fe-zoom-actual-1").props.bg, undefined);
+
+    fire("fe-zoom-actual-1", "on_click");
+    draw();
+    assert.deepEqual({ ...d.mediaView }, actual);
+    assert.equal(nodes.get("fe-zoom-actual-1").props.bg, "selected");
+    assert.equal(nodes.get("fe-zoom-fit-1").props.bg, undefined);
+
+    fire(frame, "on_size_change", windowSize(media.width / 2, 600));
+    draw();
+    assert.equal(nodes.get("fe-zoom-percent-1").items[0], "100%");
+    assert.equal(nodes.get(frame).items[0].props.w, media.width);
+    fire(frame, "on_scroll_wheel", { delta: { x: 12, y: 0 } });
+    assert.deepEqual({ ...d.mediaView }, { ...actual, panX: 6 });
+  });
+}
+
+test("selecting 1:1 on a zoomed SVG keeps the same point at the center of the frame", () => {
+  const { open, draw, fire } = editorView();
+  const d = open("svg", { width: 1000, height: 800 });
+  d.mediaView = { mode: "custom", scale: 2, panX: 40, panY: -60 };
+  draw();
+  fire("fe-zoom-actual-1", "on_click");
+  assert.deepEqual({ ...d.mediaView }, { ...actual, panX: 20, panY: -30 });
+});
+
 test("zooming out at minimum Fit leaves the next double-click free to enlarge the image", () => {
   const { open, draw, fire, nodes } = editorView();
   const d = open("image", diagram);
