@@ -743,11 +743,12 @@ for (const result of ["none", "error", "one", "several", "stale request", "new r
   });
 }
 
-for (const action of ["copy", "reset"]) for (const result of ["none", "error", "one", "several"]) {
+for (const action of ["copy", "leave", "reset"]) for (const result of ["none", "error", "one", "several"]) {
   test(`a delayed checkout search after ${action} leaves the panel alone: ${result}`, async () => {
     let finish;
     const wait = new Promise(resolve => { finish = resolve; });
-    const { panel, state, cx, ran } = menuHost({ checkout: { async find() {
+    const focused = () => ({ tab: "tab", terminal: "terminal" });
+    const { panel, state, cx, ran } = menuHost({ focused, checkout: { async find() {
       await wait;
       if (result === "error") throw new Error("Read failed");
       const places = [{ tab: "other", pane: "terminal" }, { tab: "two", pane: "shell" }];
@@ -760,6 +761,9 @@ for (const action of ["copy", "reset"]) for (const result of ["none", "error", "
     if (action === "copy") {
       cx.write_to_clipboard = () => {};
       await panel.act({ op: "copy", text: "mine" }, cx);
+    } else if (action === "leave") {
+      panel.leave();
+      assert.deepEqual(ran.splice(0), ["pane.focus"]);
     } else {
       const root = panel.root;
       panel.reset(); panel.root = "/other";

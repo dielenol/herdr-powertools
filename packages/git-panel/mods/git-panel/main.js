@@ -1236,6 +1236,7 @@ export default class GitPanel extends View {
   // Gives the keyboard back to the pane it came from. A pane that is a mod takes it only when it is
   // told to.
   leave() {
+    this.checkoutRequest = null;
     this.gaveKeys = true;
     const f = focused();
     if (f?.pane) {
